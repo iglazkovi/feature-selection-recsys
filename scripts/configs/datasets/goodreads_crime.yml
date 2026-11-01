@@ -1,0 +1,20 @@
+name: goodreads_crime
+min_feature_count: 5
+prepare:
+  only_read: true
+  start: "2007-01-01"
+  end: "2018-01-01"
+splits:
+  temporal:
+    t0: "2015-01-01"
+    val_days: 60
+    delta_days: 90
+    test_days: 60
+    n_windows: 3
+    min_user_interactions: 5
+  random:
+    val_fraction: 0.15
+    test_fraction: 0.15
+    n_windows: 3
+    min_user_interactions: 5
+    seed: 2024

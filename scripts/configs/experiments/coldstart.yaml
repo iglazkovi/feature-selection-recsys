@@ -1,0 +1,49 @@
+defaults:
+  - _self_
+
+exp_name: experiment
+models:
+  - random
+  - popular
+  - itemknn
+dataset: amazon_video_games
+result_path: results
+dataset_path: data
+output_dir: null
+selection:
+  - "no"
+  - all
+  - random
+  - frequent
+  - popular
+percentiles:
+  - 0.2
+  - 0.5
+config_path: scripts/configs
+split: temporal
+time_split: all_remaining
+steps:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 5
+topn: 10
+gridsize: 5
+n_trials: null
+target_metric: NDCG
+seed: 2024
+search_backend: random_grid
+optuna_sampler_seed: 2024
+evaluation_chunk_size: null
+feature_selection_cache: disk
+feature_selection_cache_dir: results/cache/selection
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${result_path}/hydra/${now:%Y-%m-%d}/${now:%H-%M-%S}
+  sweep:
+    dir: ${result_path}/hydra_sweeps/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    subdir: ${hydra.job.num}

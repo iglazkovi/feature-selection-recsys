@@ -10,23 +10,98 @@
 
 Илья Глазков, Артем Мингазов
 
-## Данные
-
-Предварительно планируем использовать какие-то из следующих датасетов:
-
-1. [EB-NeRD](https://recsys.eb.dk/dataset/)
-2. [MIND](https://msnews.github.io/)
-3. [Goodreads](https://mengtingwan.github.io/data/goodreads.html), раздел crime
-4. [H&M](https://www.kaggle.com/competitions/h-and-m-personalized-fashion-recommendations/data)
-5. [KION](https://github.com/irsafilo/KION_DATASET)
-6. [Amazon Video Games](https://amazon-reviews-2023.github.io/)
-7. [Steam](https://mcauleylab.ucsd.edu/public_datasets/data/datasets.html#steam)
-8. [BeerAdvocate](https://mcauleylab.ucsd.edu/public_datasets/data/datasets.html#beer)
-
-
 ## План работы
 
 1. Подготовить сетап экспериментов, изучить, какие из датасетов наиболее подходят для сравнения.
 2. Воспроизвести существующие методы отбора признаков и сравнить их с использованием всех признаков.
 3. Разработать и проверить собственные методы с учётом поведения пользователей и зависимостей между признаками.
 4. Сравнить точность предсказания аудитории, число признаков и время работы.
+
+## Установка
+
+Требуется Python 3.12.
+
+```bash
+pip install -r requirements.txt
+```
+
+## Данные
+
+Датасеты не входят в репозиторий. Команда `prepare_data.py` скачивает датасет в `data/<имя>` и подготавливает его. Если загрузка прервалась, запустите команду ещё раз: она продолжится с места остановки.
+
+```bash
+python scripts/prepare_data.py amazon_video_games
+```
+
+| Имя | Датасет |
+|-----|---------|
+| `ebnerd` | [EB-NeRD](https://recsys.eb.dk/dataset/), версия small |
+| `mind` | [MIND](https://msnews.github.io/), версия small, копия [huyva/MIND-small](https://huggingface.co/datasets/huyva/MIND-small) |
+| `goodreads_crime` | [Goodreads](https://mengtingwan.github.io/data/goodreads.html), раздел crime |
+| `hm` | [H&M](https://www.kaggle.com/competitions/h-and-m-personalized-fashion-recommendations/data) |
+| `kion` | [KION](https://github.com/irsafilo/KION_DATASET) |
+| `amazon_video_games` | [Amazon Video Games](https://nijianmo.github.io/amazon/), версия 2018, 5-core |
+| `steam` | [Steam](https://mcauleylab.ucsd.edu/public_datasets/data/datasets.html#steam_data) |
+| `beeradvocate` | [BeerAdvocate](https://mcauleylab.ucsd.edu/public_datasets/data/datasets.html#multi_aspect) |
+
+`hm` скачивается вручную с Kaggle: перед запуском `prepare_data.py` положите `articles.csv` и `transactions_train.csv` в `data/hm/raw`.
+
+## Запуск
+
+```bash
+python scripts/coldstart.py --dataset amazon_video_games --models popular itemknn --selection all frequent popular --percentiles 0.1 0.5
+```
+
+Допустимые значения:
+
+| Параметр | Значения |
+|----------|----------|
+| `--models` | `random`, `popular`, `itemknn` |
+| `--selection` | `no`, `all`, `random`, `frequent`, `popular` |
+| `--split` | `temporal`, `random` |
+| `--time_split` | `all_remaining`, `next_one`, `fixed_holdout` |
+
+Все параметры выводит `python scripts/coldstart.py --help`. Значения по умолчанию находятся в `scripts/configs/experiments/coldstart.yaml`.
+
+Тот же эксперимент можно запустить через Hydra. Параметр `-m` запускает все перечисленные комбинации:
+
+```bash
+python scripts/coldstart_hydra.py dataset=kion 'models=[popular,itemknn]'
+python scripts/coldstart_hydra.py -m split=temporal,random time_split=all_remaining,next_one
+```
+
+## Результаты
+
+Результаты сохраняются в `results/<exp_name>/<split>/<dataset>/<time_split>/`.
+
+```bash
+python scripts/aggregate_results.py <папка_результатов>
+python scripts/plot_results.py <папка_результатов>
+python scripts/analyze_selected_features.py <папка_результатов>
+python scripts/analyze_feature_shift.py --dataset <имя>
+```
+
+## Тесты
+
+```bash
+pytest
+```
+
+`tests/test_experiment.py` запускает эксперимент на подготовленных датасетах и пропускает остальные. Запуск только быстрых тестов:
+
+```bash
+pytest --ignore=tests/test_experiment.py
+```
+
+## Добавление селектора
+
+1. Создайте подкласс `BaseFeatureSelector` из `source/selection/base.py` и реализуйте `select_features(interactions, features, data_description)`. Метод возвращает индексы выбранных признаков.
+2. Добавьте класс в `selection_dict` в `scripts/coldstart.py`.
+3. Добавьте гиперпараметры в `scripts/configs/selection/<имя>.yml`, если они есть. Их имена должны заканчиваться на `_fs`.
+4. Добавьте тест в `tests/test_selection.py`.
+
+## Добавление модели
+
+1. Создайте подкласс `BaseRecommender` из `source/algo/coldstart/base.py` и реализуйте `build(interactions, features, data_description)` и `predict(features, data_description)`. Метод `predict` возвращает плотную матрицу размера объекты × пользователи.
+2. Добавьте класс в `MODEL_SPECS` в `source/algo/coldstart/registry.py`.
+3. Добавьте гиперпараметры в `scripts/configs/models/<имя>.yml`, если они есть.

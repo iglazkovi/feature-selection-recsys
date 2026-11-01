@@ -1,0 +1,18 @@
+name: mind
+min_feature_count: 5
+prepare:
+  use_history: true
+splits:
+  temporal:
+    t0: "2019-11-10"
+    val_days: 0.75
+    delta_days: 0.5
+    test_days: 0.75
+    n_windows: 2
+    min_user_interactions: 5
+  random:
+    val_fraction: 0.15
+    test_fraction: 0.15
+    n_windows: 3
+    min_user_interactions: 5
+    seed: 2024

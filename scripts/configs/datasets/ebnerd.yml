@@ -1,0 +1,19 @@
+name: ebnerd
+min_feature_count: 5
+prepare:
+  archive: ebnerd_small.zip
+  use_history: true
+splits:
+  temporal:
+    t0: "2023-05-08"
+    val_days: 3
+    delta_days: 1
+    test_days: 3
+    n_windows: 3
+    min_user_interactions: 5
+  random:
+    val_fraction: 0.15
+    test_fraction: 0.15
+    n_windows: 3
+    min_user_interactions: 5
+    seed: 2024

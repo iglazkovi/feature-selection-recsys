@@ -1,0 +1,19 @@
+name: kion
+min_feature_count: 5
+prepare:
+  min_watched_pct: 10
+  use_keywords: true
+splits:
+  temporal:
+    t0: "2021-04-20"
+    val_days: 14
+    delta_days: 14
+    test_days: 14
+    n_windows: 2
+    min_user_interactions: 5
+  random:
+    val_fraction: 0.15
+    test_fraction: 0.15
+    n_windows: 3
+    min_user_interactions: 5
+    seed: 2024

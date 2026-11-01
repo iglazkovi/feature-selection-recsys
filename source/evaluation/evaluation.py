@@ -1,0 +1,112 @@
+import numpy as np
+import pandas as pd
+
+METRICS = ['HR', 'Recall', 'Precision', 'MRR', 'NDCG']
+CELL_BUDGET = 20_000_000
+
+
+def topn_recommendations(scores, topn=10):
+    assert isinstance(scores, np.ndarray), 'Scores must be a dense numpy array!'
+    if scores.ndim != 2:
+        raise ValueError(f'Scores must be a 2D array, got shape {scores.shape}.')
+
+    topn = min(max(int(topn), 0), scores.shape[1])
+    if topn == 0 or scores.shape[0] == 0:
+        return np.empty((scores.shape[0], 0), dtype=np.intp)
+
+    kth = scores.shape[1] - topn
+    candidates = np.argpartition(scores, kth, axis=1)[:, -topn:]
+    candidate_scores = np.take_along_axis(scores, candidates, axis=1)
+    order = np.argsort(-candidate_scores, axis=1)
+    return np.take_along_axis(candidates, order, axis=1)
+
+
+def resolve_chunk_size(chunk_size, n_items, n_users):
+    if chunk_size is None:
+        chunk_size = CELL_BUDGET // max(n_users, 1)
+    return max(int(chunk_size), 1) if n_items else 1
+
+
+def score_items(model, features, holdout, warm_users, data_description, topn, chunk_size=None):
+    num_items = features.shape[0]
+    if len(holdout) != num_items:
+        raise ValueError(f'Holdout length {len(holdout)} does not match feature rows {num_items}.')
+
+    topn = min(max(int(topn), 0), int(warm_users.sum()))
+    holdout = holdout.reset_index(drop=True)
+    chunk_size = resolve_chunk_size(chunk_size, num_items, data_description['n_users'])
+    per_item = {metric: np.zeros(num_items) for metric in METRICS}
+    predicted = np.empty((num_items, topn), dtype=np.intp)
+
+    for start in range(0, num_items, chunk_size):
+        stop = min(start + chunk_size, num_items)
+        known = holdout['known'].iloc[start:stop].tolist()
+        scores = np.array(model.predict_with_history(features[start:stop, :], data_description, known), dtype=np.float64)
+        scores[:, ~warm_users] = -np.inf
+        for pos, known_users in enumerate(known):
+            scores[pos, known_users] = -np.inf
+        predicted_users = topn_recommendations(scores, topn=topn)
+        assert predicted_users.shape[0] == stop - start
+        predicted[start:stop] = predicted_users
+
+        for pos, holdout_users in enumerate(holdout['target'].iloc[start:stop]):
+            hits_mask = np.isin(predicted_users[pos, :], holdout_users)
+            if hits_mask.any():
+                row = start + pos
+                per_item['HR'][row] = 1.0
+                per_item['MRR'][row] = 1 / (np.where(hits_mask)[0][0] + 1.0)
+                per_item['Recall'][row] = hits_mask.sum() / len(holdout_users)
+                per_item['Precision'][row] = hits_mask.sum() / predicted_users.shape[1]
+
+                dcg = np.sum(1.0 / np.log2(np.where(hits_mask)[0] + 2))
+                idcg = np.sum(1.0 / np.log2(np.arange(min(len(holdout_users), topn)) + 2))
+                per_item['NDCG'][row] = dcg / idcg
+    return per_item, predicted, topn
+
+
+def summarize(per_item, predicted, holdout, mask, n_warm, topn):
+    num_items = int(mask.sum())
+    results = {f'{metric}@{topn}': float(values[mask].mean()) if num_items else 0.0 for metric, values in per_item.items()}
+    results[f'COV@{topn}'] = len(np.unique(predicted[mask])) / n_warm if num_items and n_warm else 0.0
+    results['N_items'] = num_items
+    results['N_targets'] = int(holdout['target'][mask].map(len).sum()) if num_items else 0
+    return results
+
+
+def evaluate_coldstart(model, features, holdout, warm_users, data_description, topn, chunk_size=None, strata=None):
+    holdout = holdout.reset_index(drop=True)
+    strata = strata or {'overall': np.ones(features.shape[0], dtype=bool)}
+    per_item, predicted, topn = score_items(model, features, holdout, warm_users, data_description, topn, chunk_size)
+    n_warm = int(warm_users.sum())
+    return [{'scope': scope, **summarize(per_item, predicted, holdout, mask, n_warm, topn)} for scope, mask in strata.items()]
+
+
+def build_strata(empty_items):
+    return {
+        'overall': np.ones(len(empty_items), dtype=bool),
+        'metadata_available': ~empty_items,
+        'pure_cold': empty_items,
+    }
+
+
+def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_split, steps, data_description, topn, chunk_size=None, empty_items=None):
+    if empty_items is None:
+        empty_items = np.zeros(cold_item_features.shape[0], dtype=bool)
+    rows = []
+    for step in steps:
+        holdout = time_split.build(eval_events, step)
+        if holdout.empty:
+            continue
+        items = holdout['item'].to_numpy()
+        for metrics in evaluate_coldstart(
+            model,
+            cold_item_features[items],
+            holdout,
+            warm_users,
+            data_description,
+            topn,
+            chunk_size=chunk_size,
+            strata=build_strata(empty_items[items]),
+        ):
+            rows.append({'step': step, **metrics})
+    return pd.DataFrame(rows)

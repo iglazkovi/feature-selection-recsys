@@ -1,0 +1,16 @@
+name: beeradvocate
+min_feature_count: 5
+splits:
+  temporal:
+    t0: "2009-01-01"
+    val_days: 90
+    delta_days: 90
+    test_days: 90
+    n_windows: 3
+    min_user_interactions: 5
+  random:
+    val_fraction: 0.15
+    test_fraction: 0.15
+    n_windows: 3
+    min_user_interactions: 5
+    seed: 2024
