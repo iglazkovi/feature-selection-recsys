@@ -1,0 +1,27 @@
+rank:
+  - 10
+history_dim:
+  - 20
+ridge:
+  - 0.0
+  - 0.0001
+max_iter:
+  - 20
+tol:
+  - 1.0e-6
+seed:
+  - 2024
+optimizer:
+  - als_pursuit
+initialization:
+  - frequent
+n_starts:
+  - 3
+exchange_every:
+  - 3
+swap_fraction:
+  - 0.05
+cg_max_iter:
+  - 20
+cg_tol:
+  - 1.0e-4

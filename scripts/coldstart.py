@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+from functools import partial
 
 try:
     import libcontext
@@ -70,6 +71,10 @@ def main(namespace):
     from source.helpers.preprocessing import selected_feature_names
     from source.selection.base import AllSelector, FrequentSelector, NoSelector, PopularSelector, RandomSelector
     from source.selection.cache import build_feature_selection_cache
+    from source.selection.diagnostics import SelectionDiagnostics, diagnostic_columns
+    from source.selection.mrbess import MrBeSSSelector
+    from source.selection.cover import CoVerSelector
+    from source.selection.canonical import CanonicalSelector
     from source.time_splits.registry import get_time_split_class
 
     selection_dict = {
@@ -78,6 +83,9 @@ def main(namespace):
         'random': RandomSelector,
         'frequent': FrequentSelector,
         'popular': PopularSelector,
+        'mrbess': MrBeSSSelector,
+        'cover': CoVerSelector,
+        'canonical': CanonicalSelector,
     }
 
     config_path = resolve_config_path(namespace)
@@ -99,6 +107,7 @@ def main(namespace):
     if getattr(namespace, 'evaluation_chunk_size', None) is None:
         namespace.evaluation_chunk_size = dataset_config.get('evaluation_chunk_size')
     selection_cache = build_feature_selection_cache(namespace)
+    selection_diagnostics = SelectionDiagnostics()
 
     results, trials, selections, selection_stats = [], [], [], []
     for window_id, window in enumerate(windows):
@@ -115,8 +124,13 @@ def main(namespace):
                     optimal, tuning = gridsearch_coldstart(
                         namespace, Model, model_param_grid[model_name], FeatureSelector, selection_grid,
                         window['validation'], time_split, selection_cache, selection_name,
+                        diagnostics_callback=partial(selection_diagnostics.record, window_id, 'validation', selection_name),
                     )
-                    selected = select_features(FeatureSelector, selection_name, optimal['selection'], test, selection_cache)
+                    selected, diagnostics = select_features(
+                        FeatureSelector, selection_name, optimal['selection'], test, selection_cache,
+                        return_diagnostics=True,
+                    )
+                    selection_diagnostics.record(window_id, 'test', selection_name, optimal['selection'], diagnostics)
                     metrics = evaluate_config(
                         test, Model, optimal['model'], selected, time_split, namespace.steps,
                         namespace.topn, namespace.evaluation_chunk_size,
@@ -135,6 +149,7 @@ def main(namespace):
                         'model_config': json.dumps(optimal['model'], sort_keys=True),
                         'selection_config': json.dumps(optimal['selection'], sort_keys=True),
                         'bounds': json.dumps(window['bounds']),
+                        **diagnostic_columns(diagnostics),
                     }, index=metrics.index).join(metrics))
                     trials.append(tuning.assign(**labels))
                     names = selected_feature_names(test['feature_names'], selected)
@@ -153,6 +168,7 @@ def main(namespace):
 
     dir_to_save = output_directory(namespace)
     os.makedirs(dir_to_save, exist_ok=True)
+    selection_diagnostics.save(dir_to_save)
     results = pd.concat(results, ignore_index=True)
     results.to_csv(os.path.join(dir_to_save, 'results.csv'), index=False)
     pd.concat(trials, ignore_index=True).to_csv(os.path.join(dir_to_save, 'trials.csv'), index=False)

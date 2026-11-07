@@ -1,0 +1,26 @@
+alpha_fs:
+  - 0.5
+deg_fs:
+  - -0.5
+  - 0.0
+  - 0.5
+embedding_rank_fs:
+  - 10
+similarity_type_fs:
+  - cosine
+transformation_type_fs:
+  - tfidf
+selection_type_fs:
+  - maxvol
+pop_first_fs:
+  - true
+dtype_fs:
+  - float32
+svd_solver_fs:
+  - randomized
+svd_n_iter_fs:
+  - 4
+svd_n_oversamples_fs:
+  - 10
+seed_fs:
+  - 2024

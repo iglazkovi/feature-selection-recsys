@@ -1,0 +1,27 @@
+cp_rank_fs:
+  - 10
+history_dim_fs:
+  - 20
+ridge_fs:
+  - 0.0
+  - 0.0001
+max_iter_fs:
+  - 20
+tol_fs:
+  - 1.0e-6
+seed_fs:
+  - 2024
+optimizer_fs:
+  - als_pursuit
+initialization_fs:
+  - frequent
+n_starts_fs:
+  - 3
+exchange_every_fs:
+  - 3
+swap_fraction_fs:
+  - 0.05
+cg_max_iter_fs:
+  - 20
+cg_tol_fs:
+  - 1.0e-4

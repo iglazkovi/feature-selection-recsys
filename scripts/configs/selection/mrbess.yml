@@ -1,0 +1,12 @@
+rank_fs:
+  - 5
+  - 10
+  - 20
+max_iter_fs:
+  - 100
+tol_fs:
+  - 1.0e-5
+rcond_fs:
+  - 1.0e-10
+seed_fs:
+  - 2024

@@ -72,30 +72,52 @@ class SelectionCache:
         self.misses = 0
 
     def get_or_compute(self, selector_name, selector_config, stage, compute):
+        selected, _ = self.get_or_compute_result(
+            selector_name, selector_config, stage, lambda: (compute(), None),
+        )
+        return selected
+
+    def get_or_compute_result(self, selector_name, selector_config, stage, compute, diagnostics_version=None):
         if self.mode == 'none':
             self.misses += 1
-            return np.asarray(compute(), dtype=np.intp)
-        digest = cache_digest({
+            selected, diagnostics = compute()
+            return np.asarray(selected, dtype=np.intp), diagnostics
+        payload = {
             'selector': selector_name,
             'config': normalize_for_json(selector_config),
             'stage': stage_fingerprint(stage),
-        })
+        }
+        if diagnostics_version is not None:
+            payload['diagnostics_version'] = diagnostics_version
+        digest = cache_digest(payload)
         if digest in self.memory:
             self.hits += 1
             return self.memory[digest]
         path = os.path.join(self.directory, f'{digest}.npy') if self.mode == 'disk' else None
-        if path is not None and os.path.isfile(path):
+        metadata_path = os.path.join(self.directory, f'{digest}.json') if path is not None else None
+        if (path is not None and os.path.isfile(path)
+                and (diagnostics_version is None or os.path.isfile(metadata_path))):
             self.hits += 1
             selected = np.load(path)
+            if diagnostics_version is not None:
+                with open(metadata_path) as stream:
+                    diagnostics = json.load(stream)
+            else:
+                diagnostics = None
         else:
             self.misses += 1
-            selected = np.asarray(compute(), dtype=np.intp)
+            selected, diagnostics = compute()
+            selected = np.asarray(selected, dtype=np.intp)
             if path is not None:
                 os.makedirs(self.directory, exist_ok=True)
+                if diagnostics_version is not None:
+                    with open(metadata_path + '.part', 'w') as stream:
+                        json.dump(normalize_for_json(diagnostics), stream, allow_nan=False)
+                    os.replace(metadata_path + '.part', metadata_path)
                 np.save(path + '.part.npy', selected)
                 os.replace(path + '.part.npy', path)
-        self.memory[digest] = selected
-        return selected
+        self.memory[digest] = (selected, diagnostics)
+        return selected, diagnostics
 
 
 def build_feature_selection_cache(namespace):

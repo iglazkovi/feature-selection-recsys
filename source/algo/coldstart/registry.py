@@ -5,6 +5,10 @@ MODEL_SPECS = {
     "random": ("source.algo.coldstart.random", "RandomRec"),
     "popular": ("source.algo.coldstart.popular", "PopularRec"),
     "itemknn": ("source.algo.coldstart.itemknn", "ItemKNN"),
+    "hybridsvd": ("source.algo.coldstart.hybridsvd", "HybridSVD"),
+    "rrr": ("source.algo.coldstart.reduced_rank", "ReducedRankRec"),
+    "rrr_ridge": ("source.algo.coldstart.reduced_rank", "ReducedRankRec"),
+    "canonical": ("source.algo.coldstart.canonical", "CanonicalRec"),
 }
 
 
