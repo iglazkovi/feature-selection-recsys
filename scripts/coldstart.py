@@ -59,6 +59,24 @@ def output_directory(namespace):
     )
 
 
+def get_selection_dict():
+    from source.selection.base import AllSelector, FrequentSelector, NoSelector, PopularSelector, RandomSelector
+    from source.selection.mrbess import MrBeSSSelector
+    from source.selection.cover import CoVerSelector
+    from source.selection.canonical import CanonicalSelector
+
+    return {
+        'no': NoSelector,
+        'all': AllSelector,
+        'random': RandomSelector,
+        'frequent': FrequentSelector,
+        'popular': PopularSelector,
+        'mrbess': MrBeSSSelector,
+        'cover': CoVerSelector,
+        'canonical': CanonicalSelector,
+    }
+
+
 def main(namespace):
     namespace.n_trials = getattr(namespace, 'n_trials', None) or getattr(namespace, 'gridsize', None) or 1
     import pandas as pd
@@ -69,24 +87,11 @@ def main(namespace):
     from source.data_prep.splits.base import describe_stage
     from source.gridsearch import evaluate_config, gridsearch_coldstart, select_features
     from source.helpers.preprocessing import selected_feature_names
-    from source.selection.base import AllSelector, FrequentSelector, NoSelector, PopularSelector, RandomSelector
     from source.selection.cache import build_feature_selection_cache
     from source.selection.diagnostics import SelectionDiagnostics, diagnostic_columns
-    from source.selection.mrbess import MrBeSSSelector
-    from source.selection.cover import CoVerSelector
-    from source.selection.canonical import CanonicalSelector
     from source.time_splits.registry import get_time_split_class
 
-    selection_dict = {
-        'no': NoSelector,
-        'all': AllSelector,
-        'random': RandomSelector,
-        'frequent': FrequentSelector,
-        'popular': PopularSelector,
-        'mrbess': MrBeSSSelector,
-        'cover': CoVerSelector,
-        'canonical': CanonicalSelector,
-    }
+    selection_dict = get_selection_dict()
 
     config_path = resolve_config_path(namespace)
     unknown = [name for name in namespace.selection if name not in selection_dict]

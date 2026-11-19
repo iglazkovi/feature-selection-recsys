@@ -69,19 +69,10 @@ def download(urls, raw_dir):
         os.replace(path + '.part', path)
 
 
-def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description='Download and prepare a dataset.')
-    parser.add_argument('dataset', type=str, choices=sorted(LOADERS))
-    parser.add_argument('--dataset_path', type=str, default='data')
-    parser.add_argument('--config_path', type=str, default=os.path.join(PROJECT_ROOT, 'scripts', 'configs'))
-    return parser.parse_args(argv)
-
-
-if __name__ == '__main__':
-    args = parse_args()
-    loader = get_loader(args.dataset)
-    dataset_config = load_yaml(os.path.join(args.config_path, 'datasets', f'{args.dataset}.yml'), default={})
-    out_dir = os.path.join(args.dataset_path, args.dataset)
+def prepare_dataset(dataset, dataset_path, config_path):
+    loader = get_loader(dataset)
+    dataset_config = load_yaml(os.path.join(config_path, 'datasets', f'{dataset}.yml'), default={})
+    out_dir = os.path.join(dataset_path, dataset)
     raw_dir = os.path.join(out_dir, 'raw')
     os.makedirs(raw_dir, exist_ok=True)
     download(loader.URLS, raw_dir)
@@ -90,3 +81,34 @@ if __name__ == '__main__':
         sys.exit(loader.MANUAL.format(raw_dir=raw_dir))
     loader.prepare(raw_dir, out_dir, dataset_config.get('prepare') or {})
     print(f'prepared {out_dir}')
+
+
+def prepare_all(dataset_path, config_path):
+    failed = []
+    for dataset in LOADERS:
+        if not get_loader(dataset).URLS:
+            print(f'{dataset}: skipped, requires a manual download')
+            continue
+        try:
+            prepare_dataset(dataset, dataset_path, config_path)
+        except SystemExit as error:
+            print(error)
+            failed.append(dataset)
+    if failed:
+        sys.exit(f'Failed datasets: {", ".join(failed)}. Run the command again to resume.')
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description='Download and prepare a dataset.')
+    parser.add_argument('dataset', type=str, choices=[*sorted(LOADERS), 'all'], help='dataset name, or all for every dataset with automatic download')
+    parser.add_argument('--dataset_path', type=str, default='data')
+    parser.add_argument('--config_path', type=str, default=os.path.join(PROJECT_ROOT, 'scripts', 'configs'))
+    return parser.parse_args(argv)
+
+
+if __name__ == '__main__':
+    args = parse_args()
+    if args.dataset == 'all':
+        prepare_all(args.dataset_path, args.config_path)
+    else:
+        prepare_dataset(args.dataset, args.dataset_path, args.config_path)

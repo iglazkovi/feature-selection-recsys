@@ -29,6 +29,14 @@ pip install -r requirements.txt
 
 Датасеты не входят в репозиторий. Команда `prepare_data.py` скачивает датасет в `data/<имя>` и подготавливает его. Если загрузка прервалась, запустите команду ещё раз: она продолжится с места остановки.
 
+Все датасеты, кроме `hm`:
+
+```bash
+python scripts/prepare_data.py all
+```
+
+Один датасет:
+
 ```bash
 python scripts/prepare_data.py amazon_video_games
 ```
@@ -48,6 +56,17 @@ python scripts/prepare_data.py amazon_video_games
 
 ## Запуск
 
+Полный прогон всех моделей и селекторов на всех подготовленных датасетах с временным разбиением:
+
+```bash
+python scripts/run_full.py
+python scripts/plot_results.py results/full
+```
+
+Флаг `--resume` пропускает датасеты, для которых результаты уже есть. Флаги `--datasets`, `--percentiles`, `--n_trials`, `--time_split` и `--exp_name` меняют состав прогона.
+
+Отдельный эксперимент:
+
 ```bash
 python scripts/coldstart.py --dataset amazon_video_games --models popular itemknn --selection all frequent popular --percentiles 0.1 0.5
 ```
@@ -56,8 +75,8 @@ python scripts/coldstart.py --dataset amazon_video_games --models popular itemkn
 
 | Параметр | Значения |
 |----------|----------|
-| `--models` | `random`, `popular`, `itemknn` |
-| `--selection` | `no`, `all`, `random`, `frequent`, `popular` |
+| `--models` | `random`, `popular`, `itemknn`, `hybridsvd`, `rrr`, `rrr_ridge`, `canonical` |
+| `--selection` | `no`, `all`, `random`, `frequent`, `popular`, `mrbess`, `cover`, `canonical` |
 | `--split` | `temporal`, `random` |
 | `--time_split` | `all_remaining`, `next_one`, `fixed_holdout` |
 
@@ -72,11 +91,20 @@ python scripts/coldstart_hydra.py -m split=temporal,random time_split=all_remain
 
 ## Результаты
 
-Результаты сохраняются в `results/<exp_name>/<split>/<dataset>/<time_split>/`.
+Результаты сохраняются в `results/<exp_name>/<split>/<dataset>/<time_split>/`. `exp_name` — имя эксперимента, которое задаётся флагом `--exp_name`. Запуски с одним именем на разных датасетах попадают в одну папку.
+
+Графики по всем датасетам эксперимента сохраняются в `results/<exp_name>/plots/`. На одном графике показаны все окна: жирная линия — среднее, полоса — минимум и максимум по окнам.
+
+```bash
+python scripts/plot_results.py results/<exp_name>
+```
+
+Другие модель, метрику, шаг, долю признаков и способ оценки задают флаги `--model`, `--metric`, `--step`, `--percentile`, `--time_split`.
+
+Анализ одного запуска, сводная таблица сохраняется в `summary.csv`:
 
 ```bash
 python scripts/aggregate_results.py <папка_результатов>
-python scripts/plot_results.py <папка_результатов>
 python scripts/analyze_selected_features.py <папка_результатов>
 python scripts/analyze_feature_shift.py --dataset <имя>
 ```
@@ -96,7 +124,7 @@ pytest --ignore=tests/test_experiment.py
 ## Добавление селектора
 
 1. Создайте подкласс `BaseFeatureSelector` из `source/selection/base.py` и реализуйте `select_features(interactions, features, data_description)`. Метод возвращает индексы выбранных признаков.
-2. Добавьте класс в `selection_dict` в `scripts/coldstart.py`.
+2. Добавьте класс в `get_selection_dict` в `scripts/coldstart.py`.
 3. Добавьте гиперпараметры в `scripts/configs/selection/<имя>.yml`, если они есть. Их имена должны заканчиваться на `_fs`.
 4. Добавьте тест в `tests/test_selection.py`.
 

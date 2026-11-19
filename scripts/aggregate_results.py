@@ -22,6 +22,8 @@ def aggregate(results, confidence=0.95):
                 half_width = stats.t.ppf((1 + confidence) / 2, len(values) - 1) * values.std(ddof=1) / np.sqrt(len(values))
             row[metric] = values.mean()
             row[f'{metric}_ci'] = half_width
+            row[f'{metric}_min'] = values.min()
+            row[f'{metric}_max'] = values.max()
         rows.append(row)
     return pd.DataFrame(rows)
 
