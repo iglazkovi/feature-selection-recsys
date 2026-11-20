@@ -9,6 +9,7 @@ MODEL_SPECS = {
     "rrr": ("source.algo.coldstart.reduced_rank", "ReducedRankRec"),
     "rrr_ridge": ("source.algo.coldstart.reduced_rank", "ReducedRankRec"),
     "canonical": ("source.algo.coldstart.canonical", "CanonicalRec"),
+    "canonical_bfgs": ("source.algo.coldstart.canonical", "CanonicalRec"),
 }
 
 

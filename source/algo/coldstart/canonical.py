@@ -14,6 +14,7 @@ class CanonicalRec(BaseRecommender):
         'optimizer': 'optimizer_fs', 'n_starts': 'n_starts_fs', 'initialization': 'initialization_fs',
         'exchange_every': 'exchange_every_fs', 'swap_fraction': 'swap_fraction_fs',
         'cg_max_iter': 'cg_max_iter_fs', 'cg_tol': 'cg_tol_fs',
+        'warmup_iter': 'warmup_iter_fs', 'support_max_iter': 'support_max_iter_fs',
     }
 
     def __init__(self, config):
@@ -23,7 +24,8 @@ class CanonicalRec(BaseRecommender):
             'ridge_fs': config.get('ridge', .0001), 'max_iter_fs': config.get('max_iter', 20),
             'tol_fs': config.get('tol', 1e-6), 'seed_fs': config.get('seed', 2024),
             **{f'{key}_fs': value for key, value in config.items() if key in {
-                'optimizer', 'n_starts', 'initialization', 'exchange_every', 'swap_fraction', 'cg_max_iter', 'cg_tol'}},
+                'optimizer', 'n_starts', 'initialization', 'exchange_every', 'swap_fraction', 'cg_max_iter', 'cg_tol',
+                'warmup_iter', 'support_max_iter'}},
         })
 
     def build(self, interactions, features, data_description):
@@ -35,6 +37,17 @@ class CanonicalRec(BaseRecommender):
         self.users_ = fit.users
         self.n_users_, self.n_features_ = fit.n_users, fit.n_features
         self.training_statistics_ = fit.diagnostics_
+        if p.optimizer == 'als_pursuit' and p.ridge > 0 and fit.g.size and fit.n_features and fit.baseline_sse:
+            from source.selection.canonical_optimization import VariableProjection
+            rng = np.random.default_rng(np.random.SeedSequence([p.seed, fit.diagnostics_['best_restart']]))
+            initial = fit._initialize(p.rank, fit.selected_, rng, p.cg_max_iter, p.cg_tol)
+            audit = VariableProjection(fit, fit.selected_, initial, p.ridge)
+            gradients = fit.loss(fit.c_, fit.left_, fit.right_, p.ridge, gradient=True)[2]
+            active = [gradients[0], gradients[1][:, fit.selected_], gradients[2][:, fit.selected_]]
+            scaled = max(float(np.max(np.abs(g/s))) for g, s in zip(active, audit.scales))
+            self.training_statistics_.update(gradient_inf=max(float(np.max(np.abs(g))) for g in active),
+                                             scaled_gradient_inf=scaled, gradient_converged=scaled <= p.tol,
+                                             gradient_tolerance=p.tol)
 
     def get_training_diagnostics(self):
         return {key: value for key, value in self.training_statistics_.items() if key != 'history'}

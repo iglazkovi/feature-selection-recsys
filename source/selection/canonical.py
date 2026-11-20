@@ -222,8 +222,7 @@ class CanonicalProblem:
             def forward(x):
                 hx = self.a @ (f @ x.T)
                 return (f.T @ (self.a.T @ (((hx * z) @ gram_v) * z))).T / normalizer + ridge * x
-            diagonal = (f.multiply(f).T @ (self.a.multiply(self.a).T @ np.square(z))).T
-            diagonal = diagonal * np.diag(gram_v)[:, None] / normalizer + ridge
+            diagonal = self._left_diagonal(f, z, gram_v, ridge)
         else:
             current = right[:, selected]
             rhs = (f.T @ (self.a.T @ q)).T / normalizer
@@ -231,6 +230,33 @@ class CanonicalProblem:
                 return (f.T @ ((f @ x.T) @ gram_q)).T / normalizer + ridge * x
             diagonal = np.diag(gram_q)[:, None] * np.asarray(f.multiply(f).sum(axis=0)).ravel()[None, :] / normalizer + ridge
         shape = current.shape
+        direct = None
+        if block == 'c' and current.size <= 256:
+            gram = np.zeros((current.size, current.size))
+            for start in range(0, self.a.shape[0], 2048):
+                stop = start + 2048
+                design = (self.g[start:stop, :, None] * t[start:stop, None, :]).reshape(-1, current.size)
+                gram += design.T @ design
+            gram *= np.tile(gram_v, (self.g.shape[1], self.g.shape[1])) / normalizer
+            gram.flat[::current.size + 1] += ridge
+            scale = np.sqrt(np.maximum(np.diag(gram), 1e-12))
+            scaled = gram / scale[:, None] / scale[None, :]
+            direct = np.linalg.lstsq(scaled, rhs.ravel() / scale, rcond=1e-12)[0]
+            direct = (direct / scale).reshape(shape)
+        elif block == 'right' and len(selected) <= 256:
+            feature_values, feature_vectors = np.linalg.eigh((f.T @ f).toarray())
+            user_values, user_vectors = np.linalg.eigh(gram_q)
+            eigenvalues = np.maximum(feature_values, 0)[:, None] * np.maximum(user_values, 0)[None, :] / normalizer + ridge
+            projected = feature_vectors.T @ rhs.T @ user_vectors
+            cutoff = np.finfo(float).eps * current.size * eigenvalues.max(initial=0)
+            coefficients = np.divide(projected, eigenvalues, out=np.zeros_like(projected), where=eigenvalues > cutoff)
+            direct = (feature_vectors @ coefficients @ user_vectors.T).T
+        if direct is not None and np.linalg.norm(forward(direct) - rhs) <= cg_tol * np.linalg.norm(rhs):
+            if block == 'c':
+                return direct, 0
+            result = np.zeros_like(left)
+            result[:, selected] = direct
+            return result, 0
         operator = LinearOperator((current.size, current.size), matvec=lambda x: forward(x.reshape(shape)).ravel(), dtype=np.float64)
         diagonal = np.maximum(diagonal.ravel(), 1e-12)
         preconditioner = LinearOperator(operator.shape, matvec=lambda x: x / diagonal, dtype=np.float64)
@@ -241,6 +267,14 @@ class CanonicalProblem:
         result = np.zeros_like(left)
         result[:, selected] = solution.reshape(shape)
         return result, info
+
+    def _left_diagonal(self, features, z, gram_v, ridge):
+        diagonal = np.zeros((z.shape[1], features.shape[1]))
+        for start in range(0, self.a.shape[0], 2048):
+            stop = start + 2048
+            history = self.a[start:stop] @ features
+            diagonal += (history.multiply(history).T @ np.square(z[start:stop])).T
+        return diagonal * np.diag(gram_v)[:, None] / self.normalizer + ridge
 
     def _sweep(self, c, left, right, selected, ridge, cg_max_iter, cg_tol):
         value, sse = self.loss(c, left, right, ridge)
@@ -289,8 +323,9 @@ class CanonicalProblem:
 
     def fit(self, rank=10, size=None, ridge=.0001, max_iter=20, tol=1e-6, seed=2024,
             optimizer='als_pursuit', n_starts=3, initialization='frequent',
-            exchange_every=3, swap_fraction=.05, cg_max_iter=20, cg_tol=1e-4):
-        if optimizer not in {'als_pursuit', 'projected_gradient'}:
+            exchange_every=3, swap_fraction=.05, cg_max_iter=20, cg_tol=1e-4,
+            warmup_iter=20, support_max_iter=6):
+        if optimizer not in {'als_pursuit', 'projected_gradient', 'varpro_bfgs'}:
             raise ValueError('Unknown canonical optimizer.')
         _integer(max_iter, 'max_iter')
         _integer(n_starts, 'n_starts')
@@ -301,6 +336,10 @@ class CanonicalProblem:
             result = self._fit_projected(rank, size, ridge, max_iter, tol, seed)
             self.diagnostics_.update(optimizer=optimizer, n_starts=0, best_restart=0, total_swaps=0)
             return result
+        if optimizer == 'varpro_bfgs':
+            from source.selection.canonical_optimization import fit_varpro
+            return fit_varpro(self, rank, size, ridge, max_iter, tol, seed, n_starts, initialization,
+                              swap_fraction, cg_max_iter, cg_tol, warmup_iter, support_max_iter)
         best, all_history, total_swaps, cg_truncations = None, [], 0, 0
         for restart in range(n_starts):
             rng = np.random.default_rng(np.random.SeedSequence([seed, restart]))
@@ -364,7 +403,7 @@ class CanonicalProblem:
 
 
 class CanonicalSelector(BaseFeatureSelector):
-    diagnostics_version = 2
+    diagnostics_version = 4
 
     def __init__(self, config):
         super().__init__(config)
@@ -381,6 +420,8 @@ class CanonicalSelector(BaseFeatureSelector):
         self.cg_max_iter = _integer(config.get('cg_max_iter_fs', 20), 'cg_max_iter_fs')
         self.cg_tol = float(config.get('cg_tol_fs', 1e-4))
         self.swap_fraction = float(config.get('swap_fraction_fs', .05))
+        self.warmup_iter = int(config.get('warmup_iter_fs', 20))
+        self.support_max_iter = int(config.get('support_max_iter_fs', 6))
         self.parent_cache = None
 
     def bind_runtime(self, cache):
@@ -411,4 +452,5 @@ class CanonicalSelector(BaseFeatureSelector):
     def optimizer_options(self):
         return dict(optimizer=self.optimizer, n_starts=self.n_starts, initialization=self.initialization,
                     exchange_every=self.exchange_every, swap_fraction=self.swap_fraction,
-                    cg_max_iter=self.cg_max_iter, cg_tol=self.cg_tol)
+                    cg_max_iter=self.cg_max_iter, cg_tol=self.cg_tol,
+                    warmup_iter=self.warmup_iter, support_max_iter=self.support_max_iter)

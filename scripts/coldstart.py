@@ -74,6 +74,7 @@ def get_selection_dict():
         'mrbess': MrBeSSSelector,
         'cover': CoVerSelector,
         'canonical': CanonicalSelector,
+        'canonical_bfgs': CanonicalSelector,
     }
 
 
