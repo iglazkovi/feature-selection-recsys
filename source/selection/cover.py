@@ -22,7 +22,11 @@ class CoVerSelector(BaseFeatureSelector):
         size = min(n_features, max(1, int(round(percentage * n_features))))
         if size == n_features:
             return prepared
-        upstream_grid = {'rank_fs': prepared['embedding_rank_fs']}
+        ranks = prepared['embedding_rank_fs']
+        limit = min(size, n_items - 1, n_features - 1)
+        if ranks and limit > 0 and all(rank > limit for rank in ranks):
+            ranks = [limit]
+        upstream_grid = {'rank_fs': ranks}
         upstream_grid = HSVDSelector.prepare_param_grid(
             upstream_grid, n_items, n_features, (size + .5) / n_features,
         )

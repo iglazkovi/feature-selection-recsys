@@ -1,3 +1,6 @@
+from colorsys import hsv_to_rgb
+from math import ceil
+
 import argparse
 import glob
 import os
@@ -36,9 +39,11 @@ def style_axis(axis, title, xlabel, ylabel):
 def selection_colors(summary):
     present = set(summary['selection'])
     names = [name for name in SELECTION_ORDER if name in present] + sorted(present - set(SELECTION_ORDER))
-    if len(names) > len(SERIES):
-        raise ValueError(f'At most {len(SERIES)} selection methods fit on one plot; pass --selection to choose them.')
-    return {name: SERIES[index] for index, name in enumerate(names)}
+    palette = list(SERIES)
+    for index in range(len(names) - len(palette)):
+        hue = (0.08 + index * 0.61803398875) % 1
+        palette.append(hsv_to_rgb(hue, 0.72, 0.55))
+    return dict(zip(names, palette))
 
 
 def draw_lines(axis, frame, x, metric, colors):
@@ -98,10 +103,12 @@ def plot_dataset(dataset, data, args, percentile, path, colors):
                 axis.text(0.5, 0.5, 'No data', transform=axis.transAxes, ha='center')
             handles.update(zip(*reversed(axis.get_legend_handles_labels())))
     labels = [name for name in colors if name in handles]
+    legend_columns = min(5, max(1, len(labels)))
+    legend_height = 0.8 + 0.25 * (ceil(len(labels) / legend_columns) - 1)
     figure.suptitle(dataset, fontsize=15, y=1 - 0.08 / figure.get_figheight())
-    figure.legend([handles[name] for name in labels], labels, loc='upper center', ncol=max(1, len(labels)),
+    figure.legend([handles[name] for name in labels], labels, loc='upper center', ncol=legend_columns,
                   frameon=False, bbox_to_anchor=(0.5, 1 - 0.4 / figure.get_figheight()))
-    figure.tight_layout(rect=(0, 0, 1, 1 - 0.8 / figure.get_figheight()))
+    figure.tight_layout(rect=(0, 0, 1, 1 - legend_height / figure.get_figheight()))
     figure.savefig(path, dpi=150, facecolor=SURFACE, bbox_inches='tight')
     plt.close(figure)
     print(f'saved {path}')
