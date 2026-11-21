@@ -10,8 +10,8 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import pandas as pd
 
-SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
-SELECTION_ORDER = ['no', 'all', 'random', 'frequent', 'popular']
+SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948', '#7c4b24']
+SELECTION_ORDER = ['no', 'all', 'random', 'frequent', 'popular', 'mrbess', 'cover', 'canonical', 'canonical_maxvol_als']
 BOUNDS = ['no', 'all']
 SURFACE = '#fcfcfb'
 TEXT_PRIMARY = '#0b0b0b'

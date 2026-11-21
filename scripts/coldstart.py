@@ -64,6 +64,7 @@ def get_selection_dict():
     from source.selection.mrbess import MrBeSSSelector
     from source.selection.cover import CoVerSelector
     from source.selection.canonical import CanonicalSelector
+    from source.selection.canonical_maxvol import CanonicalMaxVolSelector
 
     return {
         'no': NoSelector,
@@ -75,6 +76,8 @@ def get_selection_dict():
         'cover': CoVerSelector,
         'canonical': CanonicalSelector,
         'canonical_bfgs': CanonicalSelector,
+        'canonical_maxvol_als': CanonicalMaxVolSelector,
+        'canonical_maxvol_bfgs': CanonicalMaxVolSelector,
     }
 
 
