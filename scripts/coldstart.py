@@ -212,7 +212,7 @@ def parse_args(argv=None):
     parser.add_argument('--steps', nargs='+', type=int, help='numbers of known users k for sequential evaluation')
     parser.add_argument('--topn', type=int)
     parser.add_argument('--gridsize', type=int)
-    parser.add_argument('--n_trials', type=int)
+    parser.add_argument('--n_trials', type=int, help='Number of sampled configurations. For ItemKNN, samples selector configurations and tests all configured neighbor counts.')
     parser.add_argument('--target_metric', type=str)
     parser.add_argument('--seed', type=int)
     parser.add_argument('--search_backend', type=str, choices=['random_grid', 'optuna'])

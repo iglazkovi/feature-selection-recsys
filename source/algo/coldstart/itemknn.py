@@ -6,6 +6,8 @@ from .base import BaseRecommender
 
 
 class ItemKNN(BaseRecommender):
+    full_grid_parameters = ('n_neighbors',)
+
     def __init__(self, config) -> None:
         super().__init__(config)
         self.noniterative = True

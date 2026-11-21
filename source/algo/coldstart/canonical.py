@@ -15,6 +15,8 @@ class CanonicalRec(BaseRecommender):
         'exchange_every': 'exchange_every_fs', 'swap_fraction': 'swap_fraction_fs',
         'cg_max_iter': 'cg_max_iter_fs', 'cg_tol': 'cg_tol_fs',
         'warmup_iter': 'warmup_iter_fs', 'support_max_iter': 'support_max_iter_fs',
+        'support_candidates': 'support_candidates_fs', 'support_refits': 'support_refits_fs',
+        'support_warmup_iter': 'support_warmup_iter_fs',
     }
 
     def __init__(self, config):
@@ -25,7 +27,7 @@ class CanonicalRec(BaseRecommender):
             'tol_fs': config.get('tol', 1e-6), 'seed_fs': config.get('seed', 2024),
             **{f'{key}_fs': value for key, value in config.items() if key in {
                 'optimizer', 'n_starts', 'initialization', 'exchange_every', 'swap_fraction', 'cg_max_iter', 'cg_tol',
-                'warmup_iter', 'support_max_iter'}},
+                'warmup_iter', 'support_max_iter', 'support_candidates', 'support_refits', 'support_warmup_iter'}},
         })
 
     def build(self, interactions, features, data_description):

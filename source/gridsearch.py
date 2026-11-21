@@ -22,9 +22,12 @@ def select_features(FeatureSelector, selection_name, selection_config, data, cac
         diagnostics = selector.get_diagnostics() if hasattr(selector, 'get_diagnostics') else None
         return selected, {**(diagnostics or {}), 'selection_seconds': seconds}
 
+    version = getattr(FeatureSelector, 'diagnostics_version', None)
+    if hasattr(FeatureSelector, 'cache_version'):
+        version = FeatureSelector.cache_version(selection_config)
     selected, diagnostics = cache.get_or_compute_result(
         selection_name, selection_config, data, compute,
-        diagnostics_version=['selection_seconds', getattr(FeatureSelector, 'diagnostics_version', None)],
+        diagnostics_version=['selection_seconds', version],
     )
     return (selected, diagnostics) if return_diagnostics else selected
 
@@ -59,6 +62,9 @@ def gridsearch_coldstart(namespace, Model, model_param_grid, FeatureSelector, se
         }
     model_search_grid = {name: values for name, values in model_param_grid.items() if name not in linked}
     grid = {**model_search_grid, **selection_param_grid}
+    full_grid = {name: grid[name] for name in getattr(Model, 'full_grid_parameters', ()) if name in grid}
+    search_grid = {name: values for name, values in grid.items() if name not in full_grid}
+    full_candidates, full_names = random_grid(full_grid, n=0)
     target = f'{namespace.target_metric}@{namespace.topn}'
     trials = []
     scores = {}
@@ -95,18 +101,21 @@ def gridsearch_coldstart(namespace, Model, model_param_grid, FeatureSelector, se
         scores[key] = score
         return score
 
+    def run_candidate(params):
+        return max(run_trial({**params, **dict(zip(full_names, values))}) for values in full_candidates)
+
     search_backend = getattr(namespace, 'search_backend', 'random_grid')
     if search_backend == 'random_grid':
-        candidates, names = random_grid(grid, n=namespace.n_trials, rng=random.Random(namespace.seed))
+        candidates, names = random_grid(search_grid, n=namespace.n_trials, rng=random.Random(namespace.seed))
         for values in candidates:
-            run_trial(dict(zip(names, values)))
+            run_candidate(dict(zip(names, values)))
     elif search_backend == 'optuna':
         import optuna
 
         optuna.logging.set_verbosity(optuna.logging.WARNING)
         sampler = optuna.samplers.TPESampler(seed=getattr(namespace, 'optuna_sampler_seed', namespace.seed))
         study = optuna.create_study(direction='maximize', sampler=sampler)
-        study.optimize(lambda trial: run_trial(suggest_categorical_params(trial, grid)), n_trials=namespace.n_trials)
+        study.optimize(lambda trial: run_candidate(suggest_categorical_params(trial, search_grid)), n_trials=namespace.n_trials)
     else:
         raise ValueError(f"Unknown search backend '{search_backend}'. Use random_grid or optuna.")
     return {'model': best[1], 'selection': best[2]}, pd.DataFrame(trials)

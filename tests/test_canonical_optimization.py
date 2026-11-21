@@ -3,12 +3,14 @@ import pytest
 from scipy import sparse
 
 from source.algo.coldstart.canonical import CanonicalRec
-from source.selection.canonical import CanonicalProblem
-from source.selection.canonical_optimization import VariableProjection
+from source.gridsearch import select_features
+from source.selection.cache import SelectionCache
+from source.selection.canonical import CanonicalProblem, CanonicalSelector
+from source.selection.canonical_optimization import VariableProjection, screen_supports, support_proposals
 
 
-def problem():
-    rng = np.random.default_rng(37)
+def problem(seed=37):
+    rng = np.random.default_rng(seed)
     a = sparse.csr_matrix((rng.random((18, 14)) < .4).astype(float))
     f = sparse.csr_matrix((rng.random((14, 9)) < .5).astype(float))
     p = CanonicalProblem(a, f, 3)
@@ -90,3 +92,114 @@ def test_positive_regularization_required():
     p, _, _ = problem()
     with pytest.raises(ValueError, match='positive ridge'):
         p.fit(optimizer='varpro_bfgs', ridge=0)
+
+
+def test_proposals_are_distinct_and_preserve_budget_and_original_factors():
+    p, selected, factors = problem()
+    before = [value.copy() for value in factors]
+    proposals = support_proposals(p, factors, selected, .01, .5, 6)
+    assert len(proposals) == len({tuple(row['selected']) for row in proposals}) == 6
+    removed, added = set(), set()
+    for row in proposals:
+        assert len(row['selected']) == len(selected)
+        assert row['swaps'] == len(np.setdiff1d(row['selected'], selected))
+        removed.update(np.setdiff1d(selected, row['selected']))
+        added.update(np.setdiff1d(row['selected'], selected))
+        outside = np.setdiff1d(np.arange(p.n_features), row['selected'])
+        assert not row['initial'][1][:, outside].any()
+        assert not row['initial'][2][:, outside].any()
+    assert len(removed) > 1 and len(added) > 1
+    for actual, expected in zip(factors, before):
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize('screening_steps', [0, 3])
+def test_refitting_can_accept_replacement_rejected_by_the_previous_exchange(screening_steps):
+    p, _, _ = problem(1)
+    options = dict(rank=2, size=4, ridge=.01, optimizer='varpro_bfgs', max_iter=1000,
+                   warmup_iter=5, n_starts=1, cg_max_iter=100)
+    p.fit(**options, support_max_iter=0)
+    value, support = p.diagnostics_['train_objective'], p.selected_.copy()
+    previous = p._exchange(p.c_, p.left_, p.right_, p.selected_, .01, .05, 100, 1e-4)
+    assert previous[6] == 0
+    if screening_steps == 0:
+        screened, _ = screen_supports(p, (p.c_, p.left_, p.right_), p.selected_, .01, .05, 6, 0, 100, 1e-4)
+        assert all(row['value'] > value for row in screened)
+    p.fit(**options, support_max_iter=1, support_warmup_iter=screening_steps)
+    stats = p.diagnostics_
+    assert stats['converged']
+    assert stats['train_objective'] < value-1e-6
+    assert not np.array_equal(p.selected_, support)
+    assert stats['total_swaps'] > 0
+    assert stats['screened_supports'] == 6
+    assert stats['refitted_supports'] == 2
+    assert stats['smooth_fits'] == 3
+    assert stats['support_warmup_iterations'] == 6*screening_steps
+    accepted = [row for row in stats['history'] if row['accepted_swaps']]
+    assert len(accepted) == 1
+    assert accepted[0]['support_accepted']
+    assert accepted[0]['scaled_gradient_inf'] <= stats['gradient_tolerance']
+
+
+def test_failed_refits_keep_the_converged_support_and_do_not_claim_search_completion(monkeypatch):
+    p, _, _ = problem(1)
+    options = dict(rank=2, size=4, ridge=.01, optimizer='varpro_bfgs', max_iter=1000,
+                   warmup_iter=5, n_starts=1, cg_max_iter=100)
+    p.fit(**options, support_max_iter=0)
+    value, support = p.diagnostics_['train_objective'], p.selected_.copy()
+    original, calls = VariableProjection.solve, []
+
+    def fail_proposals(self, *args):
+        factors, stats = original(self, *args)
+        if calls:
+            stats.update(converged=False, stop_reason='optimizer_stalled')
+        calls.append(1)
+        return factors, stats
+
+    monkeypatch.setattr(VariableProjection, 'solve', fail_proposals)
+    p.fit(**options, support_max_iter=1)
+    stats = p.diagnostics_
+    np.testing.assert_array_equal(p.selected_, support)
+    assert stats['train_objective'] == pytest.approx(value, abs=1e-12)
+    assert stats['converged']
+    assert stats['total_swaps'] == 0
+    assert stats['failed_support_refits'] == stats['refitted_supports'] == 2
+    assert stats['support_stop_reason'] == 'proposal_fit_failed'
+    assert not stats['support_search_complete']
+    assert not any(row['support_accepted'] for row in stats['history'] if row['fit_id'] > 0)
+
+
+def test_previous_bfgs_support_cache_is_not_used(tmp_path):
+    p, _, _ = problem()
+    data = {'train': p.a, 'features': p.f, 'data_description': {}}
+    config = dict(percentage_fs=.5, cp_rank_fs=2, history_dim_fs=3, optimizer_fs='varpro_bfgs',
+                  ridge_fs=.01, max_iter_fs=1000, warmup_iter_fs=5, n_starts_fs=1, support_max_iter_fs=1)
+    cache = SelectionCache('disk', str(tmp_path))
+    cache.get_or_compute_result('canonical_bfgs', config, data,
+                                lambda: (np.array([0]), {'algorithm': 'old', 'selection_seconds': 1.25}),
+                                diagnostics_version=['selection_seconds', 4])
+    selected, stats = select_features(CanonicalSelector, 'canonical_bfgs', config, data, cache, True)
+    assert len(selected) == 4
+    assert 'screened_supports' in stats
+    assert cache.misses == 2
+
+
+def test_unchanged_als_can_reuse_the_previous_cache(tmp_path, monkeypatch):
+    p, _, _ = problem()
+    data = {'train': p.a, 'features': p.f, 'data_description': {}}
+    config = dict(percentage_fs=.5, optimizer_fs='als_pursuit')
+    cache = SelectionCache('disk', str(tmp_path))
+    expected = np.array([0, 2, 4, 7])
+    cache.get_or_compute_result('canonical', config, data,
+                                lambda: (expected, {'algorithm': 'canonical_als_pursuit', 'selection_seconds': 1.25}),
+                                diagnostics_version=['selection_seconds', 4])
+
+    def no_fit(*args, **kwargs):
+        raise AssertionError('Unchanged ALS must use the existing feature selection cache')
+
+    monkeypatch.setattr(CanonicalProblem, 'fit', no_fit)
+    selected, stats = select_features(CanonicalSelector, 'canonical', config, data, cache, True)
+    np.testing.assert_array_equal(selected, expected)
+    assert stats['algorithm'] == 'canonical_als_pursuit'
+    assert stats['selection_seconds'] == 1.25
+    assert cache.misses == cache.hits == 1

@@ -136,11 +136,67 @@ class VariableProjection:
         )
 
 
+def support_proposals(problem, factors, selected, ridge, swap_fraction, limit):
+    c, left, right = factors
+    outside = np.setdiff1d(np.arange(problem.n_features), selected)
+    if not len(outside) or not len(selected):
+        return []
+    _, _, (_, dl, dr) = problem.loss(*factors, ridge, gradient=True)
+    scores = np.square(dl).sum(axis=0)+np.square(dr).sum(axis=0)
+    entrants = outside[np.argsort(-scores[outside], kind='stable')]
+    importance = np.square(left).sum(axis=0)+np.square(right).sum(axis=0)
+    leavers = selected[np.argsort(importance[selected], kind='stable')]
+    count = min(max(1, int(np.ceil(len(selected)*swap_fraction))), len(outside), len(selected))
+    exchanges = [(entrants[:count], leavers[:count])]
+    for distance in range(limit):
+        for offset in range(distance+1):
+            entering, leaving = distance-offset, offset
+            if entering < len(entrants) and leaving < len(leavers):
+                exchanges.append((entrants[entering:entering+1], leavers[leaving:leaving+1]))
+    proposals, seen = [], set()
+    for entering, leaving in exchanges:
+        support = np.sort(np.concatenate([np.setdiff1d(selected, leaving), entering]))
+        key = tuple(support)
+        if key in seen:
+            continue
+        seen.add(key)
+        l_new, r_new = np.zeros_like(left), np.zeros_like(right)
+        l_new[:, support], r_new[:, support] = left[:, support], right[:, support]
+        for factor, gradient, previous in ((l_new, dl, left), (r_new, dr, right)):
+            direction = -gradient[:, entering]
+            norms = np.linalg.norm(direction, axis=0)
+            fallback = np.ones_like(direction)/np.sqrt(direction.shape[0])
+            direction = np.divide(direction, norms[None, :], out=fallback, where=norms[None, :] > 0)
+            amplitude = max(float(np.median(np.linalg.norm(previous[:, selected], axis=0))), 1e-6)
+            factor[:, entering] = amplitude*direction
+        proposals.append(dict(selected=support, initial=(c.copy(), l_new, r_new), swaps=len(entering)))
+        if len(proposals) >= limit:
+            break
+    return proposals
+
+
+def screen_supports(problem, factors, selected, ridge, swap_fraction, limit, warmup_iter, cg_max_iter, cg_tol):
+    proposals = support_proposals(problem, factors, selected, ridge, swap_fraction, limit)
+    truncated = 0
+    for proposal in proposals:
+        proposed = proposal['initial']
+        for _ in range(warmup_iter):
+            *proposed, _, _, info = problem._sweep(*proposed, proposal['selected'], ridge, cg_max_iter, cg_tol)
+            truncated += info
+        proposal['factors'] = proposed
+        proposal['value'] = problem.loss(*proposed, ridge)[0]
+    return sorted(proposals, key=lambda row: row['value']), truncated
+
+
 def fit_varpro(problem, rank, size, ridge, max_iter, tol, seed, n_starts, initialization,
-               swap_fraction, cg_max_iter, cg_tol, warmup_iter, support_max_iter):
+               swap_fraction, cg_max_iter, cg_tol, warmup_iter, support_max_iter,
+               support_candidates=6, support_refits=2, support_warmup_iter=3):
+    if ridge <= 0:
+        raise ValueError('varpro_bfgs requires positive ridge regularization')
     histories, candidates = [], []
     cg_truncations, total_swaps = 0, 0
     total_iterations = total_evaluations = total_hessian_products = smooth_fits = 0
+    screened_supports = refitted_supports = failed_support_refits = support_warmup_iterations = 0
     started = perf_counter()
     for restart in range(n_starts):
         rng = np.random.default_rng(np.random.SeedSequence([seed, restart]))
@@ -154,6 +210,7 @@ def fit_varpro(problem, rank, size, ridge, max_iter, tol, seed, n_starts, initia
         def record(state, phase):
             history.append({**problem._row(len(history), state['objective'], state['sse'], None, None, 0),
                             'restart': restart, 'fit_id': fit_id, 'phase': phase, 'accepted_swaps': 0,
+                            'support_accepted': fit_id == 0,
                             'gradient_inf': state['gradient_inf'], 'scaled_gradient_inf': state['scaled_gradient_inf'],
                             'seconds': perf_counter()-started})
 
@@ -172,26 +229,45 @@ def fit_varpro(problem, rank, size, ridge, max_iter, tol, seed, n_starts, initia
             if not statistics['converged']:
                 support_reason = 'coefficient_fit_failed'
                 break
-            candidate = problem._exchange(*factors, selected, ridge, swap_fraction, cg_max_iter, cg_tol)
-            cg_truncations += candidate[-1]
+            proposals, truncated = screen_supports(problem, factors, selected, ridge, swap_fraction,
+                                                   support_candidates, support_warmup_iter, cg_max_iter, cg_tol)
+            cg_truncations += truncated
+            screened_supports += len(proposals)
+            support_warmup_iterations += len(proposals)*support_warmup_iter
             support_rounds += 1
-            if not candidate[6]:
-                support_reason = 'no_improving_proposal'
+            value = problem.loss(*factors, ridge)[0]
+            winner, failures = None, 0
+            for proposal in proposals[:support_refits]:
+                fit_id += 1
+                first_row = len(history)
+                new_solver = VariableProjection(problem, proposal['selected'], proposal['initial'], ridge)
+                proposed, new_statistics = new_solver.solve(proposal['factors'], max_iter, tol, record)
+                total_iterations += new_statistics['bfgs_iterations']
+                total_evaluations += new_statistics['evaluations']
+                total_hessian_products += new_statistics['hessian_products']
+                smooth_fits += 1
+                refitted_supports += 1
+                if not new_statistics['converged']:
+                    failures += 1
+                    failed_support_refits += 1
+                    continue
+                candidate_value = problem.loss(*proposed, ridge)[0]
+                if candidate_value < value-1e-12*max(abs(value), 1.):
+                    value = candidate_value
+                    winner = dict(factors=proposed, selected=proposal['selected'], statistics=new_statistics,
+                                  swaps=proposal['swaps'], history_rows=(first_row, len(history)))
+            print(f'canonical restart={restart} support_round={support_round+1} screened={len(proposals)} '
+                  f'refitted={min(len(proposals), support_refits)} accepted_swaps={winner["swaps"] if winner else 0} '
+                  f'failed_refits={failures} seconds={perf_counter()-started:.1f}', flush=True)
+            if winner is None:
+                support_reason = 'proposal_fit_failed' if failures else 'no_improving_proposal'
                 break
-            fit_id += 1
-            new_solver = VariableProjection(problem, candidate[3], candidate[:3], ridge)
-            proposed, new_statistics = new_solver.solve(candidate[:3], max_iter, tol, record)
-            total_iterations += new_statistics['bfgs_iterations']
-            total_evaluations += new_statistics['evaluations']
-            total_hessian_products += new_statistics['hessian_products']
-            smooth_fits += 1
-            if not new_statistics['converged']:
-                support_reason = 'proposal_fit_failed'
-                break
-            factors, selected, statistics = proposed, candidate[3], new_statistics
-            solver = new_solver
-            swaps += candidate[6]
-            history[-1]['accepted_swaps'] = candidate[6]
+            factors, selected, statistics = winner['factors'], winner['selected'], winner['statistics']
+            swaps += winner['swaps']
+            first_row, last_row = winner['history_rows']
+            for row in history[first_row:last_row]:
+                row['support_accepted'] = True
+            history[last_row-1]['accepted_swaps'] = winner['swaps']
             support_reason = 'support_max_iter'
         value, sse = problem.loss(*factors, ridge)
         total_swaps += swaps
@@ -218,6 +294,8 @@ def fit_varpro(problem, rank, size, ridge, max_iter, tol, seed, n_starts, initia
         'total_iterations': total_iterations, 'total_swaps': total_swaps,
         'total_evaluations': total_evaluations, 'total_hessian_products': total_hessian_products,
         'smooth_fits': smooth_fits, 'warmup_iterations': n_starts*warmup_iter,
+        'screened_supports': screened_supports, 'refitted_supports': refitted_supports,
+        'failed_support_refits': failed_support_refits, 'support_warmup_iterations': support_warmup_iterations,
         'support_changes': best['support_changes'], 'support_rounds': best['support_rounds'],
         'support_stop_reason': best['support_stop_reason'],
         'support_search_complete': best['support_stop_reason'] in {'fixed_support', 'no_improving_proposal'},

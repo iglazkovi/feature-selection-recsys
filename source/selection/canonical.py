@@ -324,7 +324,7 @@ class CanonicalProblem:
     def fit(self, rank=10, size=None, ridge=.0001, max_iter=20, tol=1e-6, seed=2024,
             optimizer='als_pursuit', n_starts=3, initialization='frequent',
             exchange_every=3, swap_fraction=.05, cg_max_iter=20, cg_tol=1e-4,
-            warmup_iter=20, support_max_iter=6):
+            warmup_iter=20, support_max_iter=6, support_candidates=6, support_refits=2, support_warmup_iter=3):
         if optimizer not in {'als_pursuit', 'projected_gradient', 'varpro_bfgs'}:
             raise ValueError('Unknown canonical optimizer.')
         if optimizer == 'varpro_bfgs' and not (np.isfinite(ridge) and ridge > 0):
@@ -339,9 +339,13 @@ class CanonicalProblem:
             self.diagnostics_.update(optimizer=optimizer, n_starts=0, best_restart=0, total_swaps=0)
             return result
         if optimizer == 'varpro_bfgs':
+            _integer(support_candidates, 'support_candidates')
+            _integer(support_refits, 'support_refits')
+            _integer(support_warmup_iter, 'support_warmup_iter', 0)
             from source.selection.canonical_optimization import fit_varpro
             return fit_varpro(self, rank, size, ridge, max_iter, tol, seed, n_starts, initialization,
-                              swap_fraction, cg_max_iter, cg_tol, warmup_iter, support_max_iter)
+                              swap_fraction, cg_max_iter, cg_tol, warmup_iter, support_max_iter,
+                              support_candidates, support_refits, support_warmup_iter)
         best, all_history, total_swaps, cg_truncations = None, [], 0, 0
         for restart in range(n_starts):
             rng = np.random.default_rng(np.random.SeedSequence([seed, restart]))
@@ -405,7 +409,11 @@ class CanonicalProblem:
 
 
 class CanonicalSelector(BaseFeatureSelector):
-    diagnostics_version = 4
+    diagnostics_version = 5
+
+    @classmethod
+    def cache_version(cls, config):
+        return cls.diagnostics_version if config.get('optimizer_fs') == 'varpro_bfgs' else 4
 
     def __init__(self, config):
         super().__init__(config)
@@ -424,6 +432,9 @@ class CanonicalSelector(BaseFeatureSelector):
         self.swap_fraction = float(config.get('swap_fraction_fs', .05))
         self.warmup_iter = int(config.get('warmup_iter_fs', 20))
         self.support_max_iter = int(config.get('support_max_iter_fs', 6))
+        self.support_candidates = int(config.get('support_candidates_fs', 6))
+        self.support_refits = int(config.get('support_refits_fs', 2))
+        self.support_warmup_iter = int(config.get('support_warmup_iter_fs', 3))
         self.parent_cache = None
 
     def bind_runtime(self, cache):
@@ -455,4 +466,6 @@ class CanonicalSelector(BaseFeatureSelector):
         return dict(optimizer=self.optimizer, n_starts=self.n_starts, initialization=self.initialization,
                     exchange_every=self.exchange_every, swap_fraction=self.swap_fraction,
                     cg_max_iter=self.cg_max_iter, cg_tol=self.cg_tol,
-                    warmup_iter=self.warmup_iter, support_max_iter=self.support_max_iter)
+                    warmup_iter=self.warmup_iter, support_max_iter=self.support_max_iter,
+                    support_candidates=self.support_candidates, support_refits=self.support_refits,
+                    support_warmup_iter=self.support_warmup_iter)
