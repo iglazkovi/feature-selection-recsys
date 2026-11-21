@@ -26,6 +26,7 @@ def parse_date(value):
 def read_interactions(path, only_read):
     user_index = {}
     users, items, timestamps = array('q'), array('q'), array('q')
+    liked = bytearray()
     with gzip.open(path, 'rt') as stream:
         for line in stream:
             row = json.loads(line)
@@ -33,8 +34,9 @@ def read_interactions(path, only_read):
                 continue
             users.append(user_index.setdefault(row['user_id'], len(user_index)))
             items.append(int(row['book_id']))
+            liked.append(int(row.get('rating') or 0) >= 4)
             timestamps.append(parse_date(row['date_added']))
-    return pd.DataFrame({'user': np.frombuffer(users, dtype=np.int64), 'item': np.frombuffer(items, dtype=np.int64), 'timestamp': np.frombuffer(timestamps, dtype=np.int64)})
+    return pd.DataFrame({'user': np.frombuffer(users, dtype=np.int64), 'item': np.frombuffer(items, dtype=np.int64), 'timestamp': np.frombuffer(timestamps, dtype=np.int64), 'liked': np.frombuffer(liked, dtype=bool)})
 
 
 def read_books(path):

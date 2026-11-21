@@ -16,7 +16,16 @@ from source.analysis.selected_features import overlap_statistics, pairwise_stabi
 def read_selections(path):
     with open(path) as stream:
         rows = [json.loads(line) for line in stream if line.strip()]
-    return pd.DataFrame(rows).drop_duplicates(['window', 'percentile', 'selection']).reset_index(drop=True)
+    selections = pd.DataFrame(rows)
+    results_path = os.path.join(os.path.dirname(path), 'results.csv')
+    if 'selection_seconds' not in selections and os.path.isfile(results_path):
+        keys = ['window', 'percentile', 'selection', 'model']
+        timing = 'fs_compute_seconds'
+        columns = pd.read_csv(results_path, nrows=0).columns
+        if timing in columns and set(keys).issubset(columns) and set(keys).issubset(selections):
+            times = pd.read_csv(results_path, usecols=[*keys, timing]).drop_duplicates(keys)
+            selections = selections.merge(times.rename(columns={timing: 'selection_seconds'}), on=keys, how='left')
+    return selections.drop_duplicates(['window', 'percentile', 'selection']).reset_index(drop=True)
 
 
 def stability(selections):
@@ -37,9 +46,16 @@ def overlap(selections):
                 'percentile': percentile,
                 'left': left['selection'],
                 'right': right['selection'],
+                'left_seconds': left.get('selection_seconds'),
+                'right_seconds': right.get('selection_seconds'),
                 **overlap_statistics(left['features'], right['features'], int(left['n_features'])),
             })
-    return pd.DataFrame(rows)
+    table = pd.DataFrame(rows)
+    for offset, column in enumerate(('left_seconds', 'right_seconds'), start=1):
+        if column in table:
+            values = table.pop(column)
+            table.insert(table.columns.get_loc('intersection') + offset, column, values)
+    return table
 
 
 def parse_args(argv=None):

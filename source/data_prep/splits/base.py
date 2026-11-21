@@ -6,6 +6,15 @@ def warm_mask(events, n_users, min_user_interactions):
     return np.bincount(events['user'].to_numpy(), minlength=n_users) >= min_user_interactions
 
 
+def popularity_groups(train_events, eval_users):
+    popularity = train_events.groupby('item')['user'].nunique()
+    liked = train_events.loc[train_events['liked']] if 'liked' in train_events else train_events
+    liked = liked.loc[liked['user'].isin(eval_users), ['user', 'item']].drop_duplicates()
+    means = liked['item'].map(popularity).groupby(liked['user'], sort=True).mean()
+    ordered = means.sort_values(kind='stable').index.to_numpy()
+    return dict(zip(('niche', 'median', 'popular'), np.array_split(ordered, 3)))
+
+
 def build_stage(dataset, train_items, train_events, eval_events, warm_users, min_feature_count):
     n_users = dataset['n_users']
     train_items = np.sort(np.asarray(train_items))
@@ -30,6 +39,7 @@ def build_stage(dataset, train_items, train_events, eval_events, warm_users, min
         'cold_item_features': dataset['features'][eval_items][:, columns],
         'eval_events': eval_events[['item', 'user', 'timestamp']],
         'warm_users': warm_users,
+        'user_groups': popularity_groups(train_events, eval_events['user'].unique()),
         'feature_names': dataset['vocab'][columns],
         'train_items': train_items,
         'eval_items': eval_items,

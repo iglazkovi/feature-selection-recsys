@@ -139,7 +139,7 @@ def main(namespace):
                     selection_diagnostics.record(window_id, 'test', selection_name, optimal['selection'], diagnostics)
                     metrics = evaluate_config(
                         test, Model, optimal['model'], selected, time_split, namespace.steps,
-                        namespace.topn, namespace.evaluation_chunk_size,
+                        namespace.topn, namespace.evaluation_chunk_size, group_users=True,
                     )
                     labels = {
                         'window': window_id,
@@ -163,11 +163,13 @@ def main(namespace):
                         **labels,
                         'selection_config': optimal['selection'],
                         'n_features': int(test['features'].shape[1]),
+                        'selection_seconds': diagnostics['selection_seconds'],
                         'indices': selected.tolist(),
                         'features': names,
                     })
                     selection_stats.append({
                         **labels,
+                        'selection_seconds': diagnostics['selection_seconds'],
                         **selected_matrix_statistics(test['features'], test['cold_item_features'], test['train'], selected),
                         'feature_types': json.dumps(feature_type_counts(names), ensure_ascii=False),
                     })

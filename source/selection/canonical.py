@@ -327,6 +327,8 @@ class CanonicalProblem:
             warmup_iter=20, support_max_iter=6):
         if optimizer not in {'als_pursuit', 'projected_gradient', 'varpro_bfgs'}:
             raise ValueError('Unknown canonical optimizer.')
+        if optimizer == 'varpro_bfgs' and not (np.isfinite(ridge) and ridge > 0):
+            raise ValueError('varpro_bfgs requires a finite positive ridge.')
         _integer(max_iter, 'max_iter')
         _integer(n_starts, 'n_starts')
         if optimizer == 'projected_gradient':

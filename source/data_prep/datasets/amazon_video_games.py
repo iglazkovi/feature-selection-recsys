@@ -31,8 +31,8 @@ def clean_categories(categories):
 
 def prepare(raw_dir, out_dir, params):
     interactions = pd.DataFrame(
-        [(row['reviewerID'], row['asin'], row['unixReviewTime']) for row in read_lines(os.path.join(raw_dir, 'Video_Games_5.json.gz'))],
-        columns=['user', 'item', 'timestamp'],
+        [(row['reviewerID'], row['asin'], row['unixReviewTime'], float(row.get('overall') or 0) >= 4) for row in read_lines(os.path.join(raw_dir, 'Video_Games_5.json.gz'))],
+        columns=['user', 'item', 'timestamp', 'liked'],
     )
     known_items = set(interactions['item'])
     meta = pd.DataFrame(

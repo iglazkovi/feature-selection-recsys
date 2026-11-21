@@ -75,8 +75,8 @@ python scripts/coldstart.py --dataset amazon_video_games --models popular itemkn
 
 | Параметр | Значения |
 |----------|----------|
-| `--models` | `random`, `popular`, `itemknn`, `hybridsvd`, `rrr`, `rrr_ridge`, `canonical` |
-| `--selection` | `no`, `all`, `random`, `frequent`, `popular`, `mrbess`, `cover`, `canonical` |
+| `--models` | `random`, `popular`, `itemknn`, `hybridsvd`, `rrr`, `rrr_ridge`, `canonical`, `canonical_bfgs` |
+| `--selection` | `no`, `all`, `random`, `frequent`, `popular`, `mrbess`, `cover`, `canonical`, `canonical_bfgs` |
 | `--split` | `temporal`, `random` |
 | `--time_split` | `all_remaining`, `next_one`, `fixed_holdout` |
 
@@ -93,13 +93,11 @@ python scripts/coldstart_hydra.py -m split=temporal,random time_split=all_remain
 
 Результаты сохраняются в `results/<exp_name>/<split>/<dataset>/<time_split>/`. `exp_name` — имя эксперимента, которое задаётся флагом `--exp_name`. Запуски с одним именем на разных датасетах попадают в одну папку.
 
-Графики по всем датасетам эксперимента сохраняются в `results/<exp_name>/plots/`. На одном графике показаны все окна: жирная линия — среднее, полоса — минимум и максимум по окнам.
+Построение графиков эксперимента:
 
 ```bash
 python scripts/plot_results.py results/<exp_name>
 ```
-
-Другие модель, метрику, шаг, долю признаков и способ оценки задают флаги `--model`, `--metric`, `--step`, `--percentile`, `--time_split`.
 
 Анализ одного запуска, сводная таблица сохраняется в `summary.csv`:
 
@@ -108,6 +106,23 @@ python scripts/aggregate_results.py <папка_результатов>
 python scripts/analyze_selected_features.py <папка_результатов>
 python scripts/analyze_feature_shift.py --dataset <имя>
 ```
+
+| Файл | Содержимое |
+|------|------------|
+| `results.csv` | Тестовые метрики по окнам, моделям, селекторам, долям признаков, шагам и группам оценки. |
+| `trials.csv` | Проверенные конфигурации и их оценка на валидации. |
+| `selection_stats.csv` | Свойства выбранного набора. |
+| `feature_shift.csv` | Сравнение признаков обучающих и новых объектов по окнам. |
+| `summary.csv` | Среднее по окнам, половина ширины доверительного интервала (`_ci`), минимум и максимум. |
+| `summary_user_groups.csv` | Сводка по группам пользователей. |
+| `selection_stability.csv` | Сходство наборов одного селектора между окнами. |
+| `selection_overlap.csv` | Попарное сравнение селекторов в одном окне при одинаковом ненулевом числе признаков. |
+
+Для каждого окна популярность объекта рассчитывается как число уникальных пользователей, взаимодействовавших с ним в обучающей выборке. Для каждого пользователя оценочной выборки берётся средняя популярность понравившихся ему обучающих объектов. В Amazon, Goodreads и BeerAdvocate положительной считается оценка ≥ 4, в Steam — положительный отзыв. Для данных с неявной обратной связью используется взаимодействие, сохранённое загрузчиком. Пользователи с положительной историей сортируются по среднему, при равенстве — по внутреннему ID, и делятся на три примерно равные части: `niche`, `median` и `popular`.
+
+HR, Recall, Precision, MRR и NDCG для группы учитывают позиции общего топа и усредняются по объектам с целевыми пользователями этой группы. COV показывает долю пользователей группы, попавших в топ хотя бы одного оцениваемого объекта.
+
+Графики сохраняются в `results/<exp_name>/plots/` по одному PNG на датасет для выбранных модели и метрики. Слева показано качество по шагам, справа — по доле признаков. Каждому окну соответствует одна строка. Последние две строки показывают минимум и максимум по окнам для каждой точки. Параметры графика задаются флагами `--model`, `--metric`, `--step`, `--percentile`, `--split`, `--time_split`, `--scope` и `--selection`.
 
 ## Тесты
 

@@ -50,18 +50,44 @@ def score_items(model, features, holdout, warm_users, data_description, topn, ch
         predicted[start:stop] = predicted_users
 
         for pos, holdout_users in enumerate(holdout['target'].iloc[start:stop]):
-            hits_mask = np.isin(predicted_users[pos, :], holdout_users)
-            if hits_mask.any():
-                row = start + pos
-                per_item['HR'][row] = 1.0
-                per_item['MRR'][row] = 1 / (np.where(hits_mask)[0][0] + 1.0)
-                per_item['Recall'][row] = hits_mask.sum() / len(holdout_users)
-                per_item['Precision'][row] = hits_mask.sum() / predicted_users.shape[1]
-
-                dcg = np.sum(1.0 / np.log2(np.where(hits_mask)[0] + 2))
-                idcg = np.sum(1.0 / np.log2(np.arange(min(len(holdout_users), topn)) + 2))
-                per_item['NDCG'][row] = dcg / idcg
+            record_hits(per_item, start + pos, predicted_users[pos], holdout_users, topn)
     return per_item, predicted, topn
+
+
+def record_hits(per_item, row, ranking, holdout_users, topn):
+    hits_mask = np.isin(ranking, holdout_users)
+    if hits_mask.any():
+        per_item['HR'][row] = 1.0
+        per_item['MRR'][row] = 1 / (np.where(hits_mask)[0][0] + 1.0)
+        per_item['Recall'][row] = hits_mask.sum() / len(holdout_users)
+        per_item['Precision'][row] = hits_mask.sum() / topn
+
+        dcg = np.sum(1.0 / np.log2(np.where(hits_mask)[0] + 2))
+        idcg = np.sum(1.0 / np.log2(np.arange(min(len(holdout_users), topn)) + 2))
+        per_item['NDCG'][row] = dcg / idcg
+
+
+def user_group_metrics(predicted, holdout, groups, topn):
+    rows = []
+    for name, users in groups.items():
+        counts = len(holdout)
+        per_item = {metric: np.zeros(counts) for metric in METRICS}
+        evaluated = np.zeros(counts, dtype=bool)
+        covered = set()
+        n_targets = 0
+        members = set(users)
+        for row, (ranking, target, known) in enumerate(zip(predicted, holdout['target'], holdout['known'])):
+            known_set = set(known)
+            covered.update(u for u in ranking if u in members and u not in known_set)
+            relevant = [u for u in target if u in members and u not in known_set]
+            if relevant:
+                evaluated[row] = True
+                n_targets += len(relevant)
+                record_hits(per_item, row, ranking, relevant, topn)
+        metrics = {f'{m}@{topn}': v[evaluated].mean() if evaluated.any() else np.nan for m, v in per_item.items()}
+        rows.append({'scope': name, **metrics, f'COV@{topn}': len(covered) / len(users) if len(users) else np.nan,
+                     'N_items': int(evaluated.sum()), 'N_targets': n_targets})
+    return rows
 
 
 def summarize(per_item, predicted, holdout, mask, n_warm, topn):
@@ -73,12 +99,15 @@ def summarize(per_item, predicted, holdout, mask, n_warm, topn):
     return results
 
 
-def evaluate_coldstart(model, features, holdout, warm_users, data_description, topn, chunk_size=None, strata=None):
+def evaluate_coldstart(model, features, holdout, warm_users, data_description, topn, chunk_size=None, strata=None, user_groups=None):
     holdout = holdout.reset_index(drop=True)
     strata = strata or {'overall': np.ones(features.shape[0], dtype=bool)}
     per_item, predicted, topn = score_items(model, features, holdout, warm_users, data_description, topn, chunk_size)
     n_warm = int(warm_users.sum())
-    return [{'scope': scope, **summarize(per_item, predicted, holdout, mask, n_warm, topn)} for scope, mask in strata.items()]
+    rows = [{'scope': scope, **summarize(per_item, predicted, holdout, mask, n_warm, topn)} for scope, mask in strata.items()]
+    if user_groups is not None:
+        rows.extend(user_group_metrics(predicted, holdout, user_groups, topn))
+    return rows
 
 
 def build_strata(empty_items):
@@ -89,7 +118,7 @@ def build_strata(empty_items):
     }
 
 
-def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_split, steps, data_description, topn, chunk_size=None, empty_items=None):
+def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_split, steps, data_description, topn, chunk_size=None, empty_items=None, user_groups=None):
     if empty_items is None:
         empty_items = np.zeros(cold_item_features.shape[0], dtype=bool)
     rows = []
@@ -106,7 +135,7 @@ def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_spli
             data_description,
             topn,
             chunk_size=chunk_size,
-            strata=build_strata(empty_items[items]),
+            strata=build_strata(empty_items[items]), user_groups=user_groups,
         ):
             rows.append({'step': step, **metrics})
     return pd.DataFrame(rows)

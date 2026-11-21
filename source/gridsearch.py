@@ -1,5 +1,6 @@
 import json
 import random
+from time import perf_counter
 
 import pandas as pd
 
@@ -15,18 +16,20 @@ def select_features(FeatureSelector, selection_name, selection_config, data, cac
         selector = FeatureSelector(selection_config)
         if hasattr(selector, 'bind_runtime'):
             selector.bind_runtime(cache)
+        start = perf_counter()
         selected = selector.select_features(data['train'], data['features'], data['data_description'])
+        seconds = perf_counter() - start
         diagnostics = selector.get_diagnostics() if hasattr(selector, 'get_diagnostics') else None
-        return selected, diagnostics
+        return selected, {**(diagnostics or {}), 'selection_seconds': seconds}
 
     selected, diagnostics = cache.get_or_compute_result(
         selection_name, selection_config, data, compute,
-        diagnostics_version=getattr(FeatureSelector, 'diagnostics_version', None),
+        diagnostics_version=['selection_seconds', getattr(FeatureSelector, 'diagnostics_version', None)],
     )
     return (selected, diagnostics) if return_diagnostics else selected
 
 
-def evaluate_config(data, Model, model_config, selected, time_split, steps, topn, chunk_size=None):
+def evaluate_config(data, Model, model_config, selected, time_split, steps, topn, chunk_size=None, group_users=False):
     add_empty_feature = getattr(Model, 'add_empty_feature', True)
     train_features = apply_selection(data['features'], selected, add_empty_feature=add_empty_feature)
     eval_features = apply_selection(data['cold_item_features'], selected, add_empty_feature=add_empty_feature)
@@ -35,6 +38,7 @@ def evaluate_config(data, Model, model_config, selected, time_split, steps, topn
     metrics = evaluate_steps(
         model, eval_features, data['eval_events'], data['warm_users'], time_split,
         steps, data['data_description'], topn, chunk_size=chunk_size, empty_items=empty,
+        user_groups=data['user_groups'] if group_users else None,
     )
     if hasattr(model, 'get_training_diagnostics'):
         for name, value in model.get_training_diagnostics().items():

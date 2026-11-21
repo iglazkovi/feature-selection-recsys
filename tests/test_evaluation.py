@@ -56,3 +56,21 @@ def test_evaluate_coldstart_stratifies_metadata_and_pure_cold_items():
     assert rows["metadata_available"]["N_items"] == 1
     assert rows["pure_cold"]["N_items"] == 1
     assert rows["pure_cold"]["HR@2"] == 1.0
+
+
+def test_groups_use_mean_popularity_of_liked_train_items():
+    from source.data_prep.splits.base import popularity_groups
+
+    events = pd.DataFrame([
+        (0, 'rare', True), (0, 'other', True), (0, 'common', False),
+        (1, 'medium', True), (2, 'common', True), (3, 'common', False),
+        (4, 'medium', False), (4, 'common', False), (2, 'common', True),
+    ], columns=['user', 'item', 'liked'])
+    groups = popularity_groups(events, [0, 1, 2, 3])
+    assert {name: users.tolist() for name, users in groups.items()} == {
+        'niche': [0], 'median': [1], 'popular': [2],
+    }
+
+    implicit = pd.DataFrame({'user': [4, 2, 1, 3], 'item': ['same'] * 4})
+    groups = popularity_groups(implicit, [4, 2, 3])
+    assert [users.tolist() for users in groups.values()] == [[2], [3], [4]]

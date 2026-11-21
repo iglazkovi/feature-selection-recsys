@@ -46,7 +46,7 @@ def normalize(raw, config=None):
     has_time = 'timestamp' in raw['interactions'].columns
     interactions = raw['interactions'] if has_time else raw['interactions'].assign(timestamp=np.arange(len(raw['interactions'])))
     interactions = (
-        interactions[['user', 'item', 'timestamp']]
+        interactions[['user', 'item', 'timestamp', *(['liked'] if 'liked' in interactions else [])]]
         .sort_values('timestamp', kind='stable')
         .drop_duplicates(['user', 'item'], keep='first')
     )
@@ -103,7 +103,7 @@ def build_features(items, columns, min_count=2):
 
 def save_prepared(path, raw):
     os.makedirs(path, exist_ok=True)
-    columns = [column for column in ['user', 'item', 'timestamp'] if column in raw['interactions'].columns]
+    columns = [column for column in ['user', 'item', 'timestamp', 'liked'] if column in raw['interactions'].columns]
     interactions = raw['interactions'][columns].astype({'user': str, 'item': str})
     interactions.to_parquet(os.path.join(path, 'interactions.parquet'), index=False)
     save_npz(os.path.join(path, 'features.npz'), csr_matrix(raw['features']))

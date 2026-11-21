@@ -23,4 +23,7 @@ def get_loader(dataset_name):
 
 def load_dataset(dataset_name, data_path, config=None):
     config = {**(config or {}), 'path': os.path.join(data_path, dataset_name)}
-    return normalize(get_loader(dataset_name).load(config), config)
+    raw = get_loader(dataset_name).load(config)
+    if dataset_name in {'amazon_video_games', 'beeradvocate', 'goodreads_crime', 'steam'} and 'liked' not in raw['interactions']:
+        raise ValueError(f'Prepared data lacks feedback labels. Run python scripts/prepare_data.py {dataset_name} --dataset_path "{data_path}".')
+    return normalize(raw, config)

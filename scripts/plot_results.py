@@ -1,6 +1,5 @@
 import argparse
 import glob
-import math
 import os
 import sys
 
@@ -11,8 +10,6 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from aggregate_results import aggregate
-
 SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
 SELECTION_ORDER = ['no', 'all', 'random', 'frequent', 'popular']
 BOUNDS = ['no', 'all']
@@ -20,7 +17,6 @@ SURFACE = '#fcfcfb'
 TEXT_PRIMARY = '#0b0b0b'
 TEXT_SECONDARY = '#52514e'
 GRID = '#e4e3df'
-MAX_COLUMNS = 4
 
 
 def style_axis(axis, title, xlabel, ylabel):
@@ -50,10 +46,6 @@ def draw_lines(axis, frame, x, metric, colors):
         group = frame[frame['selection'] == selection].sort_values(x)
         if group.empty:
             continue
-        if len(group) > 1:
-            axis.fill_between(group[x], group[f'{metric}_min'], group[f'{metric}_max'], color=color, alpha=0.15, linewidth=0)
-        else:
-            axis.vlines(group[x], group[f'{metric}_min'], group[f'{metric}_max'], color=color, linewidth=1)
         axis.plot(group[x], group[metric], color=color, linewidth=2.5, marker='o', markersize=5,
                   markeredgecolor=SURFACE, markeredgewidth=1.5, label=selection)
 
@@ -77,35 +69,39 @@ def expand_bounds(results):
     return pd.concat(parts, ignore_index=True)
 
 
-def plot_panels(frame, x, metric, xlabel, caption, path):
-    summary = pd.concat(
-        [aggregate(group).assign(dataset=dataset) for dataset, group in frame.groupby('dataset')],
-        ignore_index=True,
-    )
-    colors = selection_colors(summary)
-    datasets = sorted(summary['dataset'].unique())
-    n_columns = min(MAX_COLUMNS, len(datasets))
-    n_rows = math.ceil(len(datasets) / n_columns)
-    figure, axes = plt.subplots(n_rows, n_columns, figsize=(3.9 * n_columns, 3.1 * n_rows), squeeze=False, facecolor=SURFACE)
-    axes = axes.ravel()
+def plot_dataset(dataset, data, args, percentile, path, colors):
+    windows = sorted(data['window'].unique())
+    figure, axes = plt.subplots(len(windows) + 2, 2, figsize=(11, 3.3 * (len(windows) + 2)),
+                                sharey=True, squeeze=False, facecolor=SURFACE)
     handles = {}
-    for axis, dataset in zip(axes, datasets):
-        panel = summary[summary['dataset'] == dataset]
-        draw_lines(axis, panel, x, metric, colors)
-        values = sorted(panel[x].unique())
-        if x == 'percentile':
-            axis.set_xscale('log')
-            axis.minorticks_off()
-        axis.set_xticks(values, [f'{value:g}' for value in values])
-        style_axis(axis, dataset, xlabel, metric)
-        handles.update(zip(*reversed(axis.get_legend_handles_labels())))
-    for axis in axes[len(datasets):]:
-        axis.set_visible(False)
+    for column, (x, fixed, value, xlabel) in enumerate([
+        ('step', 'percentile', percentile, 'Known users (k)'),
+        ('percentile', 'step', args.step, 'Features retained (%)'),
+    ]):
+        subset = data[data[fixed] == value]
+        grouped = subset.groupby(['selection', x], as_index=False)[args.metric]
+        panels = [(f'Window {w}', subset[subset['window'] == w]) for w in windows]
+        panels.extend([('Window min', grouped.min()), ('Window max', grouped.max())])
+        values = sorted(subset[x].unique())
+        for axis, (label, panel) in zip(axes[:, column], panels):
+            draw_lines(axis, panel, x, args.metric, colors)
+            detail = f'{percentile * 100:g}% features'
+            ticks = [f'{v:g}' for v in values]
+            if x == 'percentile':
+                axis.set_xscale('log')
+                axis.minorticks_off()
+                ticks = [f'{v * 100:g}' for v in values]
+                detail = f'k = {args.step}'
+            axis.set_xticks(values, ticks)
+            style_axis(axis, '', f'{xlabel}\n{args.model} · {detail} · {label}', args.metric)
+            if panel.empty:
+                axis.text(0.5, 0.5, 'No data', transform=axis.transAxes, ha='center')
+            handles.update(zip(*reversed(axis.get_legend_handles_labels())))
     labels = [name for name in colors if name in handles]
-    figure.legend([handles[name] for name in labels], labels, loc='lower center', ncol=len(labels), frameon=False,
-                  fontsize=9, labelcolor=TEXT_SECONDARY, bbox_to_anchor=(0.5, 1.0))
-    figure.text(0.01, -0.01, caption, fontsize=8, color=TEXT_SECONDARY, va='top')
-    figure.tight_layout()
+    figure.suptitle(dataset, fontsize=15, y=1 - 0.08 / figure.get_figheight())
+    figure.legend([handles[name] for name in labels], labels, loc='upper center', ncol=max(1, len(labels)),
+                  frameon=False, bbox_to_anchor=(0.5, 1 - 0.4 / figure.get_figheight()))
+    figure.tight_layout(rect=(0, 0, 1, 1 - 0.8 / figure.get_figheight()))
     figure.savefig(path, dpi=150, facecolor=SURFACE, bbox_inches='tight')
     plt.close(figure)
     print(f'saved {path}')
@@ -132,17 +128,10 @@ def build_plots(results, args):
     output_dir = os.path.join(args.exp_dir, 'plots')
     os.makedirs(output_dir, exist_ok=True)
     tag = args.metric.replace('@', '_at_')
-    legend = 'Жирная линия — среднее по окнам, полоса — минимум и максимум по окнам'
-    plot_panels(
-        at_step, 'percentile', args.metric, 'доля признаков',
-        f'Модель {args.model}, шаг {args.step}. {legend}.',
-        os.path.join(output_dir, f'{tag}_{args.model}_by_percentile.png'),
-    )
-    plot_panels(
-        at_percentile, 'step', args.metric, 'шаг k (известных пользователей)',
-        f'Модель {args.model}, доля признаков {percentile:g}. {legend}.',
-        os.path.join(output_dir, f'{tag}_{args.model}_by_step.png'),
-    )
+    colors = selection_colors(frame)
+    for dataset, data in frame.groupby('dataset'):
+        path = os.path.join(output_dir, f'{tag}_{args.model}_{dataset}.png')
+        plot_dataset(dataset, data, args, percentile, path, colors)
 
 
 def parse_args(argv=None):

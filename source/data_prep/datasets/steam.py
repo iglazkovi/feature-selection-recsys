@@ -19,6 +19,7 @@ DATE = re.compile(r"u?'date': u?'(\d{4}-\d{2}-\d{2})'")
 def read_reviews(path):
     user_index = {}
     users, items, dates = array('q'), array('q'), []
+    liked = bytearray()
     with gzip.open(path, 'rt') as stream:
         for line in stream:
             user, product, date = USER.search(line), PRODUCT.search(line), DATE.search(line)
@@ -27,9 +28,11 @@ def read_reviews(path):
             users.append(user_index.setdefault(user.group(1), len(user_index)))
             items.append(int(product.group(1)))
             dates.append(date.group(1))
+            liked.append(ast.literal_eval(line).get('recommended') is True)
     return pd.DataFrame({
         'user': np.frombuffer(users, dtype=np.int64),
         'item': np.frombuffer(items, dtype=np.int64),
+        'liked': np.frombuffer(liked, dtype=bool),
         'timestamp': to_seconds(pd.Series(dates)).to_numpy(),
     })
 

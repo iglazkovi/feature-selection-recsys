@@ -23,9 +23,9 @@ def prepare(raw_dir, out_dir, params):
             row = parse_review(line)
             if 'beer/beerId' not in row or 'review/time' not in row:
                 continue
-            reviews.append((row.get('review/profileName'), row['beer/beerId'], int(row['review/time'])))
+            reviews.append((row.get('review/profileName'), row['beer/beerId'], int(row['review/time']), float(row.get('review/overall') or 0) >= 4))
             beers.setdefault(row['beer/beerId'], (row.get('beer/brewerId'), row.get('beer/style'), row.get('beer/ABV')))
-    interactions = pd.DataFrame(reviews, columns=['user', 'item', 'timestamp']).dropna()
+    interactions = pd.DataFrame(reviews, columns=['user', 'item', 'timestamp', 'liked']).dropna()
     items = pd.DataFrame([(item, *values) for item, values in beers.items()], columns=['item', 'brewer', 'style', 'abv'])
     features, vocab = build_features(items['item'], {
         'brewer': items['brewer'],
