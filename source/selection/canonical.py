@@ -34,7 +34,8 @@ def balance_factors(c, left, right):
 
 
 class CanonicalProblem:
-    def __init__(self, interactions, features, history_dim=20, seed=2024):
+    def __init__(self, interactions, features, history_dim=20, seed=2024,
+                 target_interactions=None, target_features=None):
         a = sparse.csr_matrix(interactions, dtype=np.float64, copy=True)
         self.f = sparse.csr_matrix(features, dtype=np.float64, copy=True)
         for matrix in (a, self.f):
@@ -44,7 +45,15 @@ class CanonicalProblem:
         self.n_features = self.f.shape[1]
         self.users = np.flatnonzero(np.diff(a.indptr))
         self.a = a[self.users]
-        self.baseline_sse = float(self.a.multiply(self.a).sum())
+        if target_interactions is None:
+            self.target_a, self.target_f = self.a, self.f
+        else:
+            self.target_a = sparse.csr_matrix(target_interactions, dtype=np.float64, copy=True)[self.users]
+            self.target_f = sparse.csr_matrix(target_features, dtype=np.float64, copy=True)
+            for matrix in (self.target_a, self.target_f):
+                matrix.sum_duplicates()
+                matrix.eliminate_zeros()
+        self.baseline_sse = float(self.target_a.multiply(self.target_a).sum())
         self.normalizer = max(self.baseline_sse, 1.)
         dim = min(history_dim, *self.a.shape)
         self.g = np.empty((len(self.users), 0))
@@ -55,23 +64,23 @@ class CanonicalProblem:
     def components(self, c, left, right):
         z = self.g @ c
         t = self.a @ (self.f @ left.T)
-        v = self.f @ right.T
+        v = self.target_f @ right.T
         return z, t, v
 
     def loss(self, c, left, right, ridge, components=None, gradient=False):
         z, t, v = self.components(c, left, right) if components is None else components
         q = z * t
-        av = self.a @ v
+        av = self.target_a @ v
         sse = self.baseline_sse - 2 * np.sum(q * av) + np.sum((q.T @ q) * (v.T @ v))
         penalty = .5 * ridge * (np.square(c).sum() + np.square(left).sum() + np.square(right).sum())
         objective = .5 * max(float(sse), 0.) / self.normalizer + penalty
         if not gradient:
             return float(objective), max(float(sse), 0.)
         dq = (q @ (v.T @ v) - av) / self.normalizer
-        dv = (v @ (q.T @ q) - self.a.T @ q) / self.normalizer
+        dv = (v @ (q.T @ q) - self.target_a.T @ q) / self.normalizer
         dc = self.g.T @ (dq * t) + ridge * c
         dl = (self.f.T @ (self.a.T @ (dq * z))).T + ridge * left
-        dr = (self.f.T @ dv).T + ridge * right
+        dr = (self.target_f.T @ dv).T + ridge * right
         return float(objective), max(float(sse), 0.), (dc, dl, dr)
 
     def _fit_projected(self, rank=10, size=None, ridge=.0001, max_iter=100, tol=1e-6, seed=2024):
@@ -92,7 +101,7 @@ class CanonicalProblem:
             inactive = np.asarray(self.f.getnnz(axis=0)).ravel() == 0
             left[:, inactive] = right[:, inactive] = 0
             t = self.a @ (self.f @ left.T)
-            v = self.f @ right.T
+            v = self.target_f @ right.T
             t_scale = np.sqrt(np.mean(np.square(t), axis=0))
             v_scale = np.sqrt(np.mean(np.square(v), axis=0))
             left /= np.where(t_scale > 0, t_scale, 1)[:, None]
@@ -205,27 +214,27 @@ class CanonicalProblem:
         return balance_factors(c, left, right)
 
     def _solve_block(self, block, c, left, right, selected, ridge, cg_max_iter, cg_tol):
-        f = self.f[:, selected].tocsr()
+        f = (self.target_f if block == 'right' else self.f)[:, selected].tocsr()
         z, t, v = self.components(c, left, right)
         q = z * t
         normalizer = self.normalizer
         gram_v, gram_q = v.T @ v, q.T @ q
         if block == 'c':
             current = c
-            rhs = self.g.T @ ((self.a @ v) * t) / normalizer
+            rhs = self.g.T @ ((self.target_a @ v) * t) / normalizer
             def forward(x):
                 return self.g.T @ (((self.g @ x * t) @ gram_v) * t) / normalizer + ridge * x
             diagonal = (np.square(self.g).T @ np.square(t)) * np.diag(gram_v)[None, :] / normalizer + ridge
         elif block == 'left':
             current = left[:, selected]
-            rhs = (f.T @ (self.a.T @ ((self.a @ v) * z))).T / normalizer
+            rhs = (f.T @ (self.a.T @ ((self.target_a @ v) * z))).T / normalizer
             def forward(x):
                 hx = self.a @ (f @ x.T)
                 return (f.T @ (self.a.T @ (((hx * z) @ gram_v) * z))).T / normalizer + ridge * x
             diagonal = self._left_diagonal(f, z, gram_v, ridge)
         else:
             current = right[:, selected]
-            rhs = (f.T @ (self.a.T @ q)).T / normalizer
+            rhs = (f.T @ (self.target_a.T @ q)).T / normalizer
             def forward(x):
                 return (f.T @ ((f @ x.T) @ gram_q)).T / normalizer + ridge * x
             diagonal = np.diag(gram_q)[:, None] * np.asarray(f.multiply(f).sum(axis=0)).ravel()[None, :] / normalizer + ridge

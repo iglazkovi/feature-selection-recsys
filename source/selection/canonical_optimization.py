@@ -9,7 +9,9 @@ class VariableProjection:
         self.problem, self.selected, self.ridge = problem, selected, ridge
         self.features = problem.f[:, selected].tocsr()
         self.history = (problem.a @ self.features).toarray()
-        self.feature_gram = (self.features.T @ self.features).toarray()
+        self.target_features = self.features if problem.target_f is problem.f else problem.target_f[:, selected].tocsr()
+        self.target_history = self.history if problem.target_a is problem.a else (problem.target_a @ self.target_features).toarray()
+        self.feature_gram = (self.target_features.T @ self.target_features).toarray()
         values, self.feature_vectors = np.linalg.eigh(self.feature_gram)
         self.feature_values = np.maximum(values, 0)
         c, left, right = factors
@@ -47,9 +49,9 @@ class VariableProjection:
         def solve_right(rhs):
             return self.feature_vectors @ ((self.feature_vectors.T @ rhs @ vectors)/denominator) @ vectors.T
 
-        right = solve_right(self.history.T @ q/p.normalizer).T
+        right = solve_right(self.target_history.T @ q/p.normalizer).T
         gram_v = right @ self.feature_gram @ right.T
-        av = self.history @ right.T
+        av = self.target_history @ right.T
         cross, predicted = np.sum(q*av), np.sum(gram_q*gram_v)
         centered = (-cross+.5*predicted)/p.normalizer+.5*ridge*sum(np.square(x).sum() for x in (c, left, right))
         sse = p.baseline_sse-2*cross+predicted
@@ -57,7 +59,7 @@ class VariableProjection:
         gradients = (
             p.g.T @ (dq*t)+ridge*c,
             (self.history.T @ (dq*z)).T+ridge*left,
-            (gram_q @ right @ self.feature_gram-q.T @ self.history)/p.normalizer+ridge*right,
+            (gram_q @ right @ self.feature_gram-q.T @ self.target_history)/p.normalizer+ridge*right,
         )
         scaled = [g/s for g, s in zip(gradients, self.scales)]
         self.state = dict(parameters=parameters.copy(), c=c, left=left, right=right,
@@ -81,9 +83,9 @@ class VariableProjection:
         dz, dt = self.problem.g @ dc, self.history @ dl.T
         d_q = dz*t+z*dt
         d_gram_q = d_q.T @ q+q.T @ d_q
-        dr = state['solve_right']((self.history.T @ d_q-self.feature_gram @ right.T @ d_gram_q)/self.problem.normalizer).T
+        dr = state['solve_right']((self.target_history.T @ d_q-self.feature_gram @ right.T @ d_gram_q)/self.problem.normalizer).T
         d_gram_v = dr @ self.feature_gram @ right.T+right @ self.feature_gram @ dr.T
-        ddq = (d_q @ state['gram_v']+q @ d_gram_v-self.history @ dr.T)/self.problem.normalizer
+        ddq = (d_q @ state['gram_v']+q @ d_gram_v-self.target_history @ dr.T)/self.problem.normalizer
         hc = self.problem.g.T @ (ddq*t+state['dq']*dt)+self.ridge*dc
         hl = (self.history.T @ (ddq*z+state['dq']*dz)).T+self.ridge*dl
         return np.concatenate([hc.ravel(), hl.ravel()])/self.scale
@@ -137,6 +139,8 @@ class VariableProjection:
 
 
 def support_proposals(problem, factors, selected, ridge, swap_fraction, limit):
+    if hasattr(problem, 'propose_supports'):
+        return problem.propose_supports(factors, selected, ridge, swap_fraction, limit)
     c, left, right = factors
     outside = np.setdiff1d(np.arange(problem.n_features), selected)
     if not len(outside) or not len(selected):
@@ -198,6 +202,7 @@ def fit_varpro(problem, rank, size, ridge, max_iter, tol, seed, n_starts, initia
     total_iterations = total_evaluations = total_hessian_products = smooth_fits = 0
     screened_supports = refitted_supports = failed_support_refits = support_warmup_iterations = 0
     started = perf_counter()
+    solver_class = getattr(problem, 'projection_solver', VariableProjection)
     for restart in range(n_starts):
         rng = np.random.default_rng(np.random.SeedSequence([seed, restart]))
         selected = problem._initial_support(size, initialization, restart, rng)
@@ -214,7 +219,7 @@ def fit_varpro(problem, rank, size, ridge, max_iter, tol, seed, n_starts, initia
                             'gradient_inf': state['gradient_inf'], 'scaled_gradient_inf': state['scaled_gradient_inf'],
                             'seconds': perf_counter()-started})
 
-        solver = VariableProjection(problem, selected, factors, ridge)
+        solver = solver_class(problem, selected, factors, ridge)
         for _ in range(warmup_iter):
             *factors, _, _, truncated = problem._sweep(*factors, selected, ridge, cg_max_iter, cg_tol)
             cg_truncations += truncated
@@ -240,7 +245,7 @@ def fit_varpro(problem, rank, size, ridge, max_iter, tol, seed, n_starts, initia
             for proposal in proposals[:support_refits]:
                 fit_id += 1
                 first_row = len(history)
-                new_solver = VariableProjection(problem, proposal['selected'], proposal['initial'], ridge)
+                new_solver = solver_class(problem, proposal['selected'], proposal['initial'], ridge)
                 proposed, new_statistics = new_solver.solve(proposal['factors'], max_iter, tol, record)
                 total_iterations += new_statistics['bfgs_iterations']
                 total_evaluations += new_statistics['evaluations']
