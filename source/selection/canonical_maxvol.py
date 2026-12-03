@@ -21,6 +21,7 @@ class CanonicalMaxVolSelector(CanonicalSelector):
         super().__init__(config)
         self.rcond = float(config.get('rcond_fs', 1e-10))
         self.embedding_type = config.get('embedding_fs', 'joint')
+        self.frequency_alpha = float(config.get('frequency_alpha_fs', 0.0))
 
     @classmethod
     def cache_version(cls, config):
@@ -71,6 +72,10 @@ class CanonicalMaxVolSelector(CanonicalSelector):
         embedding = {'joint': embedding, 'right': embedding[:, self.rank:]}[self.embedding_type]
         basis, rank = feature_basis(embedding, size, self.rcond)
         if basis.shape[1]:
+            if self.frequency_alpha:
+                frequency = np.asarray((features != 0).sum(axis=0)).ravel()
+                weights = (np.maximum(frequency, 1) / features.shape[0]) ** (self.frequency_alpha / 2)
+                basis = basis * weights[:, None]
             extension = size-basis.shape[1]
             selected, _ = maxvol_rect(basis, dr_min=extension, dr_max=extension)
             selected = np.sort(selected)
@@ -89,4 +94,6 @@ class CanonicalMaxVolSelector(CanonicalSelector):
             'requested_embedding_rank': embedding.shape[1], 'effective_embedding_rank': basis.shape[1],
             'selection_stop_reason': reason, 'compute_seconds': perf_counter()-started,
         }
+        if self.frequency_alpha:
+            self.diagnostics_['frequency_alpha'] = self.frequency_alpha
         return selected

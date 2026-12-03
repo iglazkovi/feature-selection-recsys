@@ -77,6 +77,7 @@ def get_selection_dict():
         'canonical': CanonicalSelector,
         'canonical_bfgs': CanonicalSelector,
         'canonical_maxvol_als': CanonicalMaxVolSelector,
+        'canonical_maxvol_freq': CanonicalMaxVolSelector,
         'canonical_maxvol_bfgs': CanonicalMaxVolSelector,
     }
 

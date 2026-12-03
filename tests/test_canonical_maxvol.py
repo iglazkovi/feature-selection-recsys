@@ -33,6 +33,24 @@ def test_basis_preserves_feature_subspace_and_respects_budget():
     assert rank == 4
 
 
+def test_frequency_weighting_changes_maxvol_choice(monkeypatch):
+    a = sparse.csr_matrix((1, 4))
+    f = sparse.csr_matrix([[8, 1, 0], [0, 1, 0], [0, 1, 1], [0, 1, 0]])
+    embedding = np.array([[1.25], [1.0], [.2]])
+    diagnostics = {'n_selected': 3, 'encoder_fit_seconds': 0.0}
+    monkeypatch.setattr(CanonicalMaxVolSelector, '_encode',
+                        lambda self, interactions, features: (embedding, diagnostics, False))
+
+    unweighted = CanonicalMaxVolSelector(config())
+    zero = CanonicalMaxVolSelector(config(frequency_alpha_fs=0.0))
+    weighted = CanonicalMaxVolSelector(config(frequency_alpha_fs=0.5))
+
+    np.testing.assert_array_equal(unweighted.select_features(a, f, {}), [0])
+    np.testing.assert_array_equal(zero.select_features(a, f, {}), [0])
+    np.testing.assert_array_equal(weighted.select_features(a, f, {}), [1])
+    assert weighted.get_diagnostics()['frequency_alpha'] == 0.5
+
+
 @pytest.mark.parametrize('optimizer', ['als_pursuit', 'varpro_bfgs'])
 def test_training_uses_all_features_then_calls_upstream_maxvol(optimizer, monkeypatch):
     a, f = data()
@@ -106,7 +124,7 @@ def test_zero_embedding_and_no_selection_cases_are_explicit():
         np.testing.assert_array_equal(selector.select_features(a, f, {}), np.arange(9 if percentage else 0))
 
 
-@pytest.mark.parametrize('alias', ['canonical_maxvol_als', 'canonical_maxvol_bfgs'])
+@pytest.mark.parametrize('alias', ['canonical_maxvol_als', 'canonical_maxvol_bfgs', 'canonical_maxvol_freq'])
 def test_hybrid_runs_in_existing_pipeline(alias, tmp_path, monkeypatch):
     from scripts import coldstart
     a, f = data()
@@ -124,6 +142,8 @@ def test_hybrid_runs_in_existing_pipeline(alias, tmp_path, monkeypatch):
         if str(path).endswith(f'/selection/{alias}.yml'):
             values = config('varpro_bfgs' if alias.endswith('bfgs') else 'als_pursuit')
             values.pop('percentage_fs')
+            if alias == 'canonical_maxvol_freq':
+                values['frequency_alpha_fs'] = .5
             return {key: [value] for key, value in values.items()}
         return original(path, *args, **kwargs)
 
@@ -135,6 +155,8 @@ def test_hybrid_runs_in_existing_pipeline(alias, tmp_path, monkeypatch):
     assert results.n_selected.eq(4).all()
     assert results.fs_encoder_n_features.eq(9).all()
     assert results.fs_selection_stop_reason.eq('maxvol_complete').all()
+    if alias == 'canonical_maxvol_freq':
+        assert results.fs_frequency_alpha.eq(.5).all()
 
 
 def test_common_comparison_and_plot_include_maxvol(tmp_path, monkeypatch):
