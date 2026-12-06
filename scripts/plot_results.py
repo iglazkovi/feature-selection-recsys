@@ -13,8 +13,18 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import pandas as pd
 
-SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948', '#7c4b24']
-SELECTION_ORDER = ['no', 'all', 'random', 'frequent', 'popular', 'mrbess', 'cover', 'canonical', 'canonical_maxvol_als']
+SELECTION_COLORS = {
+    'no': '#2a78d6',
+    'all': '#eb6834',
+    'random': '#1baf7a',
+    'frequent': '#eda100',
+    'popular': '#e87ba4',
+    'mrbess': '#008300',
+    'cover': '#6250d6',
+    'canonical': '#e34948',
+    'canonical_maxvol_als': '#7c4b24',
+    'canonical_maxvol_freq': '#087f8c',
+}
 BOUNDS = ['no', 'all']
 SURFACE = '#fcfcfb'
 TEXT_PRIMARY = '#0b0b0b'
@@ -38,12 +48,11 @@ def style_axis(axis, title, xlabel, ylabel):
 
 def selection_colors(summary):
     present = set(summary['selection'])
-    names = [name for name in SELECTION_ORDER if name in present] + sorted(present - set(SELECTION_ORDER))
-    palette = list(SERIES)
-    for index in range(len(names) - len(palette)):
+    colors = {name: color for name, color in SELECTION_COLORS.items() if name in present}
+    for index, name in enumerate(sorted(present - SELECTION_COLORS.keys())):
         hue = (0.08 + index * 0.61803398875) % 1
-        palette.append(hsv_to_rgb(hue, 0.72, 0.55))
-    return dict(zip(names, palette))
+        colors[name] = hsv_to_rgb(hue, 0.72, 0.55)
+    return colors
 
 
 def draw_lines(axis, frame, x, metric, colors):

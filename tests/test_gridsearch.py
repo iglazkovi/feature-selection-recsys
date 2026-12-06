@@ -25,8 +25,8 @@ def test_itemknn_evaluates_all_neighbors_for_each_sampled_selector_once(monkeypa
             calls.append(self.config['rank_fs'])
             return np.array([0])
 
-    def evaluate(data, Model, model_config, selected, *args):
-        return pd.DataFrame([{'scope': 'overall', 'NDCG@10': model_config['n_neighbors']/1000}])
+    def evaluate(data, Model, model_config, selected, *args, **kwargs):
+        return pd.DataFrame([{'step': 0, 'scope': 'overall', 'NDCG@10': model_config['n_neighbors']/1000}])
 
     monkeypatch.setattr(search, 'evaluate_config', evaluate)
     args = argparse.Namespace(search_backend=backend, seed=2024, n_trials=3, target_metric='NDCG', topn=10)
@@ -52,7 +52,9 @@ def test_exhaustive_neighbors_do_not_expand_other_models_trial_budget(monkeypatc
         def select_features(self, interactions, features, data_description):
             return np.array([0])
 
-    monkeypatch.setattr(search, 'evaluate_config', lambda *args: pd.DataFrame([{'scope': 'overall', 'NDCG@10': .1}]))
+    monkeypatch.setattr(search, 'evaluate_config', lambda *args, **kwargs: pd.DataFrame([
+        {'step': 0, 'scope': 'overall', 'NDCG@10': .1},
+    ]))
     args = argparse.Namespace(search_backend='random_grid', seed=2024, n_trials=2, target_metric='NDCG', topn=10)
     data = {'train': sparse.eye(2, format='csr'), 'features': sparse.eye(2, format='csr'), 'data_description': {}}
     _, trials = search.gridsearch_coldstart(

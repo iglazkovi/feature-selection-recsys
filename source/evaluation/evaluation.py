@@ -27,7 +27,7 @@ def resolve_chunk_size(chunk_size, n_items, n_users):
     return max(int(chunk_size), 1) if n_items else 1
 
 
-def score_items(model, features, holdout, warm_users, data_description, topn, chunk_size=None):
+def score_items(model, features, holdout, warm_users, data_description, topn, chunk_size=None, predict=None):
     num_items = features.shape[0]
     if len(holdout) != num_items:
         raise ValueError(f'Holdout length {len(holdout)} does not match feature rows {num_items}.')
@@ -41,7 +41,11 @@ def score_items(model, features, holdout, warm_users, data_description, topn, ch
     for start in range(0, num_items, chunk_size):
         stop = min(start + chunk_size, num_items)
         known = holdout['known'].iloc[start:stop].tolist()
-        scores = np.array(model.predict_with_history(features[start:stop, :], data_description, known), dtype=np.float64)
+        if predict is None:
+            batch_scores = model.predict_with_history(features[start:stop, :], data_description, known)
+        else:
+            batch_scores = predict(start, stop)
+        scores = np.array(batch_scores, dtype=np.float64)
         scores[:, ~warm_users] = -np.inf
         for pos, known_users in enumerate(known):
             scores[pos, known_users] = -np.inf
@@ -99,10 +103,11 @@ def summarize(per_item, predicted, holdout, mask, n_warm, topn):
     return results
 
 
-def evaluate_coldstart(model, features, holdout, warm_users, data_description, topn, chunk_size=None, strata=None, user_groups=None):
+def evaluate_coldstart(model, features, holdout, warm_users, data_description, topn, chunk_size=None,
+                       strata=None, user_groups=None, predict=None):
     holdout = holdout.reset_index(drop=True)
     strata = strata or {'overall': np.ones(features.shape[0], dtype=bool)}
-    per_item, predicted, topn = score_items(model, features, holdout, warm_users, data_description, topn, chunk_size)
+    per_item, predicted, topn = score_items(model, features, holdout, warm_users, data_description, topn, chunk_size, predict)
     n_warm = int(warm_users.sum())
     rows = [{'scope': scope, **summarize(per_item, predicted, holdout, mask, n_warm, topn)} for scope, mask in strata.items()]
     if user_groups is not None:
@@ -118,24 +123,30 @@ def build_strata(empty_items):
     }
 
 
-def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_split, steps, data_description, topn, chunk_size=None, empty_items=None, user_groups=None):
+def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_split, steps, data_description, topn,
+                   chunk_size=None, empty_items=None, user_groups=None, use_item_history=False):
     if empty_items is None:
         empty_items = np.zeros(cold_item_features.shape[0], dtype=bool)
     rows = []
+    prepare_history = getattr(model, 'prepare_item_history', None) if use_item_history else None
     for step in steps:
         holdout = time_split.build(eval_events, step)
         if holdout.empty:
             continue
         items = holdout['item'].to_numpy()
+        features = cold_item_features[items]
+        predict = None
+        if step > 0 and prepare_history is not None:
+            predict = prepare_history(features, data_description, holdout['known'].tolist())
         for metrics in evaluate_coldstart(
             model,
-            cold_item_features[items],
+            features,
             holdout,
             warm_users,
             data_description,
             topn,
             chunk_size=chunk_size,
-            strata=build_strata(empty_items[items]), user_groups=user_groups,
+            strata=build_strata(empty_items[items]), user_groups=user_groups, predict=predict,
         ):
             rows.append({'step': step, **metrics})
     return pd.DataFrame(rows)

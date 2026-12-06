@@ -10,3 +10,5 @@ deg:
   - 0.0
 scaling:
   - item
+factorization:
+  - linear_operator

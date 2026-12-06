@@ -1,17 +1,21 @@
 import numpy as np
 from scipy.sparse import csr_matrix
 from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.preprocessing import normalize
 
-from .base import BaseRecommender
+from .base import BaseRecommender, item_history_matrix
 
 
 class ItemKNN(BaseRecommender):
-    full_grid_parameters = ('n_neighbors',)
+    full_grid_parameters = ('n_neighbors', 'history_weight')
 
     def __init__(self, config) -> None:
         super().__init__(config)
         self.noniterative = True
         self.n_neighbors = config['n_neighbors']
+        self.history_weight = config.get('history_weight', 1.0)
+        if not 0 <= self.history_weight <= 1:
+            raise ValueError('ItemKNN history_weight must be between 0 and 1.')
 
     def build(self, interactions, features, data_description):
         self.features = features.copy()
@@ -23,6 +27,27 @@ class ItemKNN(BaseRecommender):
             n_neighbors=self.n_neighbors
         ).T
         return (self.interactions @ similarity).T.toarray()
+
+    def prepare_item_history(self, features, data_description, known_users):
+        weight = self.history_weight
+        if weight == 0:
+            return lambda start, stop: self.predict(features[start:stop], data_description)
+
+        train_items = self.interactions.T.tocsr()
+        normalized_train = normalize(train_items).T
+        history = normalize(item_history_matrix(known_users, train_items.shape[1]))
+        train_content = normalize(self.features).T if weight < 1 else None
+        item_content = normalize(features) if train_content is not None else None
+
+        def predict(start, stop):
+            similarity = history[start:stop] @ normalized_train
+            if train_content is not None:
+                content_similarity = item_content[start:stop] @ train_content
+                similarity = (1 - weight) * content_similarity + weight * similarity
+            similarity = truncate_similarity(similarity, n_neighbors=self.n_neighbors)
+            return (similarity @ train_items).toarray()
+
+        return predict
 
 
 def truncate_similarity(similarity, n_neighbors=100):

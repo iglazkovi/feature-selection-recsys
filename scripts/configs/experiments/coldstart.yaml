@@ -22,6 +22,10 @@ percentiles:
 config_path: scripts/configs
 split: temporal
 time_split: all_remaining
+use_item_history: false
+itemknn_history_weight: null
+itemknn_history_weights: null
+validation_steps: [0]
 steps:
   - 0
   - 1

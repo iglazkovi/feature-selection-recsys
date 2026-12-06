@@ -32,7 +32,8 @@ def select_features(FeatureSelector, selection_name, selection_config, data, cac
     return (selected, diagnostics) if return_diagnostics else selected
 
 
-def evaluate_config(data, Model, model_config, selected, time_split, steps, topn, chunk_size=None, group_users=False):
+def evaluate_config(data, Model, model_config, selected, time_split, steps, topn, chunk_size=None,
+                    group_users=False, use_item_history=False):
     add_empty_feature = getattr(Model, 'add_empty_feature', True)
     train_features = apply_selection(data['features'], selected, add_empty_feature=add_empty_feature)
     eval_features = apply_selection(data['cold_item_features'], selected, add_empty_feature=add_empty_feature)
@@ -42,6 +43,7 @@ def evaluate_config(data, Model, model_config, selected, time_split, steps, topn
         model, eval_features, data['eval_events'], data['warm_users'], time_split,
         steps, data['data_description'], topn, chunk_size=chunk_size, empty_items=empty,
         user_groups=data['user_groups'] if group_users else None,
+        use_item_history=use_item_history,
     )
     if hasattr(model, 'get_training_diagnostics'):
         for name, value in model.get_training_diagnostics().items():
@@ -49,7 +51,8 @@ def evaluate_config(data, Model, model_config, selected, time_split, steps, topn
     return metrics
 
 
-def gridsearch_coldstart(namespace, Model, model_param_grid, FeatureSelector, selection_param_grid, data, time_split, cache, selection_name, diagnostics_callback=None):
+def gridsearch_coldstart(namespace, Model, model_param_grid, FeatureSelector, selection_param_grid, data, time_split,
+                        cache, selection_name, diagnostics_callback=None, use_item_history=False):
     prepare = getattr(FeatureSelector, 'prepare_param_grid', None)
     if prepare is not None:
         fractions = selection_param_grid.get('percentage_fs', [])
@@ -66,6 +69,11 @@ def gridsearch_coldstart(namespace, Model, model_param_grid, FeatureSelector, se
     search_grid = {name: values for name, values in grid.items() if name not in full_grid}
     full_candidates, full_names = random_grid(full_grid, n=0)
     target = f'{namespace.target_metric}@{namespace.topn}'
+    validation_steps = list(dict.fromkeys(getattr(namespace, 'validation_steps', None) or [0]))
+    if len(model_param_grid.get('history_weight', [])) > 1 and not any(
+        step > 0 and not time_split.build(data['eval_events'], step).empty for step in validation_steps
+    ):
+        raise ValueError('ItemKNN history weight search needs validation items at k > 0.')
     trials = []
     scores = {}
     best = None
@@ -83,17 +91,20 @@ def gridsearch_coldstart(namespace, Model, model_param_grid, FeatureSelector, se
         if diagnostics is not None and diagnostics_callback is not None:
             diagnostics_callback(selection_config, diagnostics)
         metrics = evaluate_config(
-            data, Model, model_config, selected, time_split, [0],
+            data, Model, model_config, selected, time_split, validation_steps,
             namespace.topn, getattr(namespace, 'evaluation_chunk_size', None),
+            use_item_history=use_item_history,
         )
         overall = metrics[metrics['scope'] == 'overall'] if not metrics.empty else metrics
-        score = float(overall[target].iloc[0]) if not overall.empty else float('-inf')
+        scores_by_step = overall.set_index('step')[target].to_dict() if not overall.empty else {}
+        score = float(overall[target].mean()) if scores_by_step else float('-inf')
         if best is None or score > best[0]:
             best = (score, model_config, selection_config)
         trials.append({
             'model_config': json.dumps(model_config, sort_keys=True),
             'selection_config': json.dumps(selection_config, sort_keys=True),
             'score': score,
+            'scores_by_step': json.dumps(scores_by_step, sort_keys=True),
             **diagnostic_columns(diagnostics),
             **({name: overall.iloc[0][name] for name in overall if name.startswith('model_')}
                if not overall.empty else {}),

@@ -106,6 +106,15 @@ def main(namespace):
         model_name: load_yaml(os.path.join(config_path, 'models', f'{model_name}.yml'), default={})
         for model_name in namespace.models
     }
+    fixed_weight = getattr(namespace, 'itemknn_history_weight', None)
+    weight_grid = getattr(namespace, 'itemknn_history_weights', None)
+    if fixed_weight is not None and weight_grid is not None:
+        raise ValueError('Choose either --itemknn_history_weight or --itemknn_history_weights.')
+    if 'itemknn' in model_param_grid:
+        if weight_grid is not None:
+            model_param_grid['itemknn']['history_weight'] = weight_grid
+        elif fixed_weight is not None:
+            model_param_grid['itemknn']['history_weight'] = [fixed_weight]
     selection_param_grid = {
         selection_name: load_yaml(os.path.join(config_path, 'selection', f'{selection_name}.yml'), default={})
         for selection_name in namespace.selection
@@ -118,6 +127,7 @@ def main(namespace):
         namespace.evaluation_chunk_size = dataset_config.get('evaluation_chunk_size')
     selection_cache = build_feature_selection_cache(namespace)
     selection_diagnostics = SelectionDiagnostics()
+    use_item_history = getattr(namespace, 'use_item_history', False)
 
     results, trials, selections, selection_stats = [], [], [], []
     for window_id, window in enumerate(windows):
@@ -131,19 +141,24 @@ def main(namespace):
                 selection_grid = {**selection_param_grid[selection_name], 'percentage_fs': [percentile]}
                 for model_name in namespace.models:
                     Model = get_model_class(model_name)
+                    model_grid = model_param_grid[model_name]
+                    model_uses_history = use_item_history or (model_name == 'itemknn' and 'history_weight' in model_grid)
                     optimal, tuning = gridsearch_coldstart(
-                        namespace, Model, model_param_grid[model_name], FeatureSelector, selection_grid,
+                        namespace, Model, model_grid, FeatureSelector, selection_grid,
                         window['validation'], time_split, selection_cache, selection_name,
                         diagnostics_callback=partial(selection_diagnostics.record, window_id, 'validation', selection_name),
+                        use_item_history=model_uses_history,
                     )
                     selected, diagnostics = select_features(
                         FeatureSelector, selection_name, optimal['selection'], test, selection_cache,
                         return_diagnostics=True,
                     )
                     selection_diagnostics.record(window_id, 'test', selection_name, optimal['selection'], diagnostics)
+                    model_config = optimal['model']
                     metrics = evaluate_config(
-                        test, Model, optimal['model'], selected, time_split, namespace.steps,
+                        test, Model, model_config, selected, time_split, namespace.steps,
                         namespace.topn, namespace.evaluation_chunk_size, group_users=True,
+                        use_item_history=model_uses_history,
                     )
                     labels = {
                         'window': window_id,
@@ -156,7 +171,7 @@ def main(namespace):
                     results.append(pd.DataFrame({
                         **labels,
                         'n_selected': len(selected),
-                        'model_config': json.dumps(optimal['model'], sort_keys=True),
+                        'model_config': json.dumps(model_config, sort_keys=True),
                         'selection_config': json.dumps(optimal['selection'], sort_keys=True),
                         'bounds': json.dumps(window['bounds']),
                         **diagnostic_columns(diagnostics),
@@ -214,6 +229,14 @@ def parse_args(argv=None):
     parser.add_argument('--split', type=str, choices=['temporal', 'random'])
     parser.add_argument('--time_split', type=str, choices=['all_remaining', 'next_one', 'fixed_holdout'])
     parser.add_argument('--steps', nargs='+', type=int, help='numbers of known users k for sequential evaluation')
+    parser.add_argument('--validation_steps', nargs='+', type=int,
+                        help='k values whose validation scores are averaged for hyperparameter selection (default: 0)')
+    parser.add_argument('--use_item_history', action='store_true', default=None,
+                        help='Use known item interactions in ItemKNN and HybridSVD predictions at k > 0')
+    parser.add_argument('--itemknn_history_weight', type=float,
+                        help='Enable ItemKNN item history with this weight between 0 and 1; features get the remaining weight')
+    parser.add_argument('--itemknn_history_weights', nargs='+', type=float,
+                        help='History weights to evaluate for each ItemKNN configuration; requires validation with k > 0')
     parser.add_argument('--topn', type=int)
     parser.add_argument('--gridsize', type=int)
     parser.add_argument('--n_trials', type=int, help='Number of sampled configurations. For ItemKNN, samples selector configurations and tests all configured neighbor counts.')
