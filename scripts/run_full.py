@@ -52,7 +52,7 @@ def run_full(args):
             failed.append(dataset)
     if failed:
         sys.exit(f'Failed datasets: {", ".join(failed)}. Fix the cause and run the command again with --resume.')
-    print(f'done: {len(datasets)} datasets. Build the plots with: python scripts/plot_results.py results/{args.exp_name}')
+    print(f'done: {len(datasets)} datasets')
 
 
 def parse_args(argv=None):

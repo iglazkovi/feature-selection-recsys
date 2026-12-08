@@ -14,7 +14,7 @@ from source.analysis.selected_features import overlap_statistics, pairwise_stabi
 
 
 def read_selections(path):
-    with open(path) as stream:
+    with open(path, encoding='utf-8') as stream:
         rows = [json.loads(line) for line in stream if line.strip()]
     selections = pd.DataFrame(rows)
     results_path = os.path.join(os.path.dirname(path), 'results.csv')
@@ -25,23 +25,24 @@ def read_selections(path):
         if timing in columns and set(keys).issubset(columns) and set(keys).issubset(selections):
             times = pd.read_csv(results_path, usecols=[*keys, timing]).drop_duplicates(keys)
             selections = selections.merge(times.rename(columns={timing: 'selection_seconds'}), on=keys, how='left')
-    return selections.drop_duplicates(['window', 'percentile', 'selection']).reset_index(drop=True)
+    return selections.drop_duplicates(['model', 'window', 'percentile', 'selection']).reset_index(drop=True)
 
 
 def stability(selections):
     rows = []
-    for (percentile, selection), group in selections.groupby(['percentile', 'selection']):
-        rows.append({'percentile': percentile, 'selection': selection, 'n_windows': len(group), **pairwise_stability(group['features'])})
+    for (model, percentile, selection), group in selections.groupby(['model', 'percentile', 'selection']):
+        rows.append({'model': model, 'percentile': percentile, 'selection': selection, 'n_windows': len(group), **pairwise_stability(group['features'])})
     return pd.DataFrame(rows)
 
 
 def overlap(selections):
     rows = []
-    for (window, percentile), group in selections.groupby(['window', 'percentile']):
+    for (model, window, percentile), group in selections.groupby(['model', 'window', 'percentile']):
         for (_, left), (_, right) in combinations(group.iterrows(), 2):
             if len(left['features']) != len(right['features']) or not left['features']:
                 continue
             rows.append({
+                'model': model,
                 'window': window,
                 'percentile': percentile,
                 'left': left['selection'],
@@ -50,7 +51,9 @@ def overlap(selections):
                 'right_seconds': right.get('selection_seconds'),
                 **overlap_statistics(left['features'], right['features'], int(left['n_features'])),
             })
-    table = pd.DataFrame(rows)
+    columns = ['model', 'window', 'percentile', 'left', 'right', 'left_seconds', 'right_seconds',
+               *overlap_statistics([], [], 0)]
+    table = pd.DataFrame(rows, columns=columns)
     for offset, column in enumerate(('left_seconds', 'right_seconds'), start=1):
         if column in table:
             values = table.pop(column)
@@ -64,11 +67,15 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-if __name__ == '__main__':
-    args = parse_args()
-    selections = read_selections(os.path.join(args.result_dir, 'selections.jsonl'))
+def save_analysis(result_dir, verbose=False):
+    selections = read_selections(os.path.join(result_dir, 'selections.jsonl'))
     with pd.option_context('display.width', 200, 'display.max_columns', None):
         for name, table in [('selection_stability', stability(selections)), ('selection_overlap', overlap(selections))]:
-            table.to_csv(os.path.join(args.result_dir, f'{name}.csv'), index=False)
-            print(name)
-            print(table.round(4).to_string(index=False) if not table.empty else '  not enough selections to compare')
+            table.to_csv(os.path.join(result_dir, f'{name}.csv'), index=False)
+            if verbose:
+                print(name)
+                print(table.round(4).to_string(index=False) if not table.empty else '  not enough selections to compare')
+
+
+if __name__ == '__main__':
+    save_analysis(parse_args().result_dir, verbose=True)

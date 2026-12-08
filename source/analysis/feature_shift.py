@@ -23,6 +23,9 @@ def feature_shift(dataset, stage, top=10):
     stage_cold = stage['cold_item_features']
     order = np.argsort(-cold_df * cold_only)[:top]
     return {
+        'new_user_fraction': stage['new_user_fraction'],
+        'new_item_fraction': stage['new_item_fraction'],
+        'train_test_feature_overlap': (in_train & in_cold).sum() / in_cold.sum() if in_cold.any() else np.nan,
         'train_items': int(train.shape[0]),
         'cold_items': int(cold.shape[0]),
         'features_in_train': int(in_train.sum()),

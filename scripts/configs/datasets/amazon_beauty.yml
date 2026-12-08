@@ -1,0 +1,19 @@
+name: amazon_beauty
+release: 2023
+category: All_Beauty
+core: 5core
+min_feature_count: 1
+splits:
+  temporal:
+    t0: "2020-06-01"
+    val_days: 90
+    delta_days: 60
+    test_days: 90
+    n_windows: 3
+    min_user_interactions: 5
+  random:
+    val_fraction: 0.15
+    test_fraction: 0.15
+    n_windows: 3
+    min_user_interactions: 5
+    seed: 2024

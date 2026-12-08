@@ -134,7 +134,7 @@ def test_hybrid_runs_in_existing_pipeline(alias, tmp_path, monkeypatch):
         user_groups=dict(niche=np.arange(6), median=np.arange(6, 12), popular=np.arange(12, 18)),
         feature_names=np.array([f'kind={i}' for i in range(9)]),
         data_description=dict(n_users=18, n_items=14, n_features=9))
-    monkeypatch.setattr(coldstart, 'prepare_windows', lambda args: ({}, {}, [dict(bounds={}, validation=stage, test=stage)]))
+    monkeypatch.setattr(coldstart, 'prepare_windows', lambda args: ({}, {'events': stage['eval_events']}, [dict(bounds={}, validation=stage, test=stage)]))
     monkeypatch.setattr('source.analysis.feature_shift.window_feature_shift', lambda *args: [])
     original = coldstart.load_yaml
 
@@ -172,7 +172,7 @@ def test_common_comparison_and_plot_include_maxvol(tmp_path, monkeypatch):
         user_groups=dict(niche=np.arange(6), median=np.arange(6, 12), popular=np.arange(12, 18)),
         feature_names=np.array([f'kind={i}' for i in range(40)]),
         data_description=dict(n_users=18, n_items=14, n_features=40))
-    monkeypatch.setattr(coldstart, 'prepare_windows', lambda args: ({}, {}, [dict(bounds={}, validation=stage, test=stage)]))
+    monkeypatch.setattr(coldstart, 'prepare_windows', lambda args: ({}, {'events': stage['eval_events']}, [dict(bounds={}, validation=stage, test=stage)]))
     monkeypatch.setattr('source.analysis.feature_shift.window_feature_shift', lambda *args: [])
     original = coldstart.load_yaml
 

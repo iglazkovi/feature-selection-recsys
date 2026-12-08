@@ -73,8 +73,9 @@ class CoVerSelector(BaseFeatureSelector):
         if n_items == 0:
             self.diagnostics_['stop_reason'] = 'no_training_items'
             return np.arange(size, dtype=np.intp)
+        effective_rank = min(self.rank, size, n_items - 1, n_features - 1)
         source_config = {
-            'alpha_fs': self.alpha, 'deg_fs': self.deg, 'rank_fs': self.rank,
+            'alpha_fs': self.alpha, 'deg_fs': self.deg, 'rank_fs': effective_rank,
             'similarity_type_fs': self.config.get('similarity_type_fs', 'cosine'),
             'transformation_type_fs': self.config.get('transformation_type_fs', 'tfidf'),
             'selection_type_fs': self.config.get('selection_type_fs', 'maxvol'),
@@ -91,7 +92,7 @@ class CoVerSelector(BaseFeatureSelector):
         selected = np.asarray(selector.select_features(interactions, features, data_description), dtype=np.intp)
         event = runtime.last_event
         self.diagnostics_.update({
-            'effective_embedding_rank': self.rank, 'dtype': selector.dtype_name,
+            'effective_embedding_rank': effective_rank, 'dtype': selector.dtype_name,
             'svd_solver': selector.svd_solver, 'pop_first': bool(selector.pop_first),
             'backend': 'identity' if self.alpha == 0 else 'cholesky',
             'compute_seconds': event['total_seconds'],

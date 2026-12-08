@@ -47,8 +47,30 @@ def test_selected_matrix_statistics_cover_cold_items_and_measure_redundancy():
     cold = csr_matrix([[1, 0, 0], [0, 0, 1], [0, 0, 0]])
     interactions = csr_matrix([[1, 0, 1], [0, 1, 0]])
     stats = selected_matrix_statistics(warm, cold, interactions, [0, 1], sample_limit=10)
+    assert stats["input_feature_count"] == 3
+    assert math.isclose(stats["feature_density"], 2 / 3)
     assert stats["warm_item_coverage"] == 2 / 3
     assert stats["cold_item_coverage"] == 1 / 3
     assert stats["mean_pairwise_cosine"] == 1
     assert stats["normalized_participation_rank"] == .5
     assert stats["interaction_support_mean"] == 2
+
+
+def test_selection_reports_keep_models_separate(tmp_path):
+    import json
+    import pandas as pd
+    from scripts.analyze_selected_features import save_analysis
+
+    rows = []
+    for model, chosen in [('itemknn', 'a'), ('hybridsvd', 'b')]:
+        for window in (0, 1):
+            for method, names in [('frequent', [chosen]), ('popular', ['a'])]:
+                rows.append(dict(model=model, window=window, percentile=.5, selection=method,
+                                 features=names, n_features=2, selection_seconds=.01))
+    (tmp_path / 'selections.jsonl').write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+    save_analysis(tmp_path)
+    overlap = pd.read_csv(tmp_path / 'selection_overlap.csv')
+    assert overlap.groupby('model')['intersection'].sum().to_dict() == {'hybridsvd': 0, 'itemknn': 2}
+    stability = pd.read_csv(tmp_path / 'selection_stability.csv')
+    assert len(stability) == 4
+    assert stability['n_windows'].eq(2).all()

@@ -1,5 +1,6 @@
 from colorsys import hsv_to_rgb
 from math import ceil
+from pathlib import Path
 
 import argparse
 import glob
@@ -75,17 +76,97 @@ def load_results(exp_dir, split, time_split):
 
 
 def expand_bounds(results):
-    parts = [results[~results['selection'].isin(BOUNDS)]]
+    parts = [results]
+    keys = ['window', 'model', 'step', 'scope']
     for (dataset, _), group in results[results['selection'].isin(BOUNDS)].groupby(['dataset', 'selection']):
-        first = group.drop_duplicates(['window', 'model', 'step', 'scope'])
+        first = group.drop_duplicates(keys)
+        available_series = pd.MultiIndex.from_frame(first[keys])
         percentiles = results.loc[results['dataset'] == dataset, 'percentile'].unique()
-        parts.extend(first.assign(percentile=percentile) for percentile in percentiles)
+        for percentile in percentiles:
+            present = group.loc[group['percentile'] == percentile, keys]
+            missing = ~available_series.isin(pd.MultiIndex.from_frame(present))
+            if missing.any():
+                parts.append(first.loc[missing].assign(percentile=percentile))
     return pd.concat(parts, ignore_index=True)
 
 
-def plot_dataset(dataset, data, args, percentile, path, colors):
+def read_stats(directory, name):
+    path = directory / name
+    if path.is_file() and path.stat().st_size > 1:
+        return pd.read_csv(path)
+    return pd.DataFrame()
+
+
+def format_stat(value, digits=2, percent=False):
+    if pd.isna(value):
+        return '—'
+    if percent:
+        return f'{100 * value:,.{digits}f}%'
+    return f'{value:,.{digits}f}'
+
+
+def dataset_header(stats):
+    if stats.empty:
+        return 'Dataset statistics unavailable'
+    row = stats.iloc[0]
+    counts = '    ·    '.join(f'{int(row[key]):,} {label}' for key, label in [
+        ('n_users', 'users'), ('n_items', 'items'), ('n_interactions', 'interactions')])
+    means = []
+    for unit in ['user', 'item']:
+        mean = row[f'mean_interactions_per_{unit}']
+        median = row[f'median_interactions_per_{unit}']
+        means.append(f'per {unit}: {mean:,.2f} / {median:,g}')
+    return (f'{counts}    ·    Density {row["interaction_density"]:.4%}\n'
+            + 'Interactions (mean / median)    ' + '    ·    '.join(means))
+
+
+def draw_window_stats(axis, stats, shift, window, model, percentile, methods):
+    axis.set_axis_off()
+    if not shift.empty:
+        shift = shift[(shift['window'] == window) & (shift['stage'] == 'test')]
+    shared = {} if shift.empty else shift.iloc[0]
+    if not stats.empty:
+        stats = stats[(stats['model'] == model) & (stats['window'] == window)
+                      & (stats['percentile'] == percentile)].set_index('selection')
+    rows = []
+    for method in methods:
+        row = stats.loc[method] if not stats.empty and method in stats.index else {}
+        rows.append([method, format_stat(row.get('selected_count'), 0),
+                     format_stat(row.get('feature_density'), 2, True),
+                     format_stat(row.get('warm_features_per_item')),
+                     format_stat(row.get('cold_item_coverage'), 1, True)])
+    inputs = stats['input_feature_count'].dropna() if 'input_feature_count' in stats else []
+    title = (f'Window {window}   ·   {percentile * 100:g}% retained   ·   '
+             f'{format_stat(next(iter(inputs), None), 0)} input features')
+    context = '    ·    '.join(label + ' ' + format_stat(shared.get(key), 1, True)
+                              for label, key in [('New items', 'new_item_fraction'),
+                                                 ('New users', 'new_user_fraction'),
+                                                 ('Train/test overlap', 'train_test_feature_overlap')])
+    axis.text(0, .98, title, transform=axis.transAxes, va='top', weight='bold')
+    axis.text(0, .88, context, transform=axis.transAxes, va='top', fontsize=9)
+    table = axis.table(cellText=rows, colLabels=['Selector', 'Kept', 'Density', 'Feat/item',
+                       'Coverage'], cellLoc='right',
+                       colWidths=[.36, .12, .17, .18, .17], bbox=[0, .08, 1, .71])
+    table.auto_set_font_size(False)
+    table.set_fontsize(9)
+    for (r, c), cell in table.get_celld().items():
+        cell.set_edgecolor(GRID)
+        cell.set_linewidth(.5)
+        cell.set_facecolor(SURFACE if r else '#eeede9')
+        if c == 0:
+            cell.get_text().set_ha('left')
+
+
+def plot_dataset(dataset, data, args, percentile, path, colors, directory):
     windows = sorted(data['window'].unique())
-    figure, axes = plt.subplots(len(windows) + 2, 2, figsize=(11, 3.3 * (len(windows) + 2)),
+    stats = read_stats(directory, 'selection_stats.csv')
+    shift = read_stats(directory, 'feature_shift.csv')
+    header = dataset_header(read_stats(directory, 'dataset_stats.csv'))
+    present = set(data['selection'])
+    methods = [method for method in colors if method in present]
+    row_height = max(3.5, .29 * (len(methods) + 1) + 1)
+    figure, axes = plt.subplots(len(windows), 3, figsize=(19, row_height * len(windows) + 1.45),
+                                gridspec_kw={'width_ratios': [1, 1, 1.35]},
                                 sharey=True, squeeze=False, facecolor=SURFACE)
     handles = {}
     for column, (x, fixed, value, xlabel) in enumerate([
@@ -93,11 +174,9 @@ def plot_dataset(dataset, data, args, percentile, path, colors):
         ('percentile', 'step', args.step, 'Features retained (%)'),
     ]):
         subset = data[data[fixed] == value]
-        grouped = subset.groupby(['selection', x], as_index=False)[args.metric]
-        panels = [(f'Window {w}', subset[subset['window'] == w]) for w in windows]
-        panels.extend([('Window min', grouped.min()), ('Window max', grouped.max())])
         values = sorted(subset[x].unique())
-        for axis, (label, panel) in zip(axes[:, column], panels):
+        for axis, window in zip(axes[:, column], windows):
+            panel = subset[subset['window'] == window]
             draw_lines(axis, panel, x, args.metric, colors)
             detail = f'{percentile * 100:g}% features'
             ticks = [f'{v:g}' for v in values]
@@ -107,23 +186,26 @@ def plot_dataset(dataset, data, args, percentile, path, colors):
                 ticks = [f'{v * 100:g}' for v in values]
                 detail = f'k = {args.step}'
             axis.set_xticks(values, ticks)
-            style_axis(axis, '', f'{xlabel}\n{args.model} · {detail} · {label}', args.metric)
+            style_axis(axis, '', f'{xlabel}\n{args.model} · {detail} · Window {window}', args.metric)
             if panel.empty:
                 axis.text(0.5, 0.5, 'No data', transform=axis.transAxes, ha='center')
             handles.update(zip(*reversed(axis.get_legend_handles_labels())))
+    for axis, window in zip(axes[:, 2], windows):
+        draw_window_stats(axis, stats, shift, window, args.model, percentile, methods)
     labels = [name for name in colors if name in handles]
     legend_columns = min(5, max(1, len(labels)))
-    legend_height = 0.8 + 0.25 * (ceil(len(labels) / legend_columns) - 1)
+    legend_height = 1.55 + 0.25 * (ceil(len(labels) / legend_columns) - 1)
     figure.suptitle(dataset, fontsize=15, y=1 - 0.08 / figure.get_figheight())
+    figure.text(.5, 1 - .38 / figure.get_figheight(), header, ha='center', va='top', fontsize=10)
     figure.legend([handles[name] for name in labels], labels, loc='upper center', ncol=legend_columns,
-                  frameon=False, bbox_to_anchor=(0.5, 1 - 0.4 / figure.get_figheight()))
+                  frameon=False, bbox_to_anchor=(0.5, 1 - .94 / figure.get_figheight()))
     figure.tight_layout(rect=(0, 0, 1, 1 - legend_height / figure.get_figheight()))
     figure.savefig(path, dpi=150, facecolor=SURFACE, bbox_inches='tight')
     plt.close(figure)
     print(f'saved {path}')
 
 
-def build_plots(results, args):
+def build_plots(results, args, run_dir=None):
     if args.metric not in results.columns:
         sys.exit(f"Unknown metric {args.metric}. Available metrics: {sorted(column for column in results.columns if '@' in column)}.")
     if args.model not in set(results['model']):
@@ -147,7 +229,18 @@ def build_plots(results, args):
     colors = selection_colors(frame)
     for dataset, data in frame.groupby('dataset'):
         path = os.path.join(output_dir, f'{tag}_{args.model}_{dataset}.png')
-        plot_dataset(dataset, data, args, percentile, path, colors)
+        directory = Path(run_dir) if run_dir is not None else (
+            Path(args.exp_dir) / getattr(args, 'split', 'temporal') / dataset / getattr(args, 'time_split', 'all_remaining'))
+        plot_dataset(dataset, data, args, percentile, path, colors, directory)
+
+
+def plot_completed_run(results, namespace, directory):
+    overall = results.loc[results['scope'] == 'overall'].assign(dataset=namespace.dataset)
+    for model, frame in overall.groupby('model', sort=False):
+        args = argparse.Namespace(exp_dir=directory, model=model, scope='overall', selection=None,
+                                  metric=f'{namespace.target_metric}@{namespace.topn}',
+                                  step=int(frame['step'].min()), percentile=None)
+        build_plots(frame, args, run_dir=directory)
 
 
 def parse_args(argv=None):

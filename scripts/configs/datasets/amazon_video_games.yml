@@ -1,8 +1,11 @@
 name: amazon_video_games
+release: 2023
+category: Video_Games
+core: 5core
 min_feature_count: 5
 splits:
   temporal:
-    t0: "2015-01-01"
+    t0: "2021-01-01"
     val_days: 90
     delta_days: 30
     test_days: 90

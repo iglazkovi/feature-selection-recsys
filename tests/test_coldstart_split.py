@@ -48,3 +48,16 @@ def test_explicit_random_split_is_reproducible():
         assert (first[stage]["features"] != second[stage]["features"]).nnz == 0
         assert (first[stage]["cold_item_features"] != second[stage]["cold_item_features"]).nnz == 0
         assert first[stage]["eval_events"].equals(second[stage]["eval_events"])
+
+
+def test_window_fractions_include_users_before_warm_filter():
+    from source.analysis.feature_shift import feature_shift
+    from source.data_prep.splits.random import random_stage
+
+    data = _toy_dataset(4)
+    stage = random_stage(data, np.array([0, 1]), np.array([2, 3]), {'min_user_interactions': 1})
+    assert len(stage['eval_items']) == 0
+    stats = feature_shift(data, stage)
+    assert stats['new_item_fraction'] == .5
+    assert stats['new_user_fraction'] == .5
+    assert np.isnan(stats['train_test_feature_overlap'])

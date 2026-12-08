@@ -18,7 +18,7 @@ def load_yaml(path, default=None):
         if default is not None:
             return default
         raise FileNotFoundError(path)
-    with open(path) as stream:
+    with open(path, encoding='utf-8') as stream:
         return yaml.safe_load(stream) or {}
 
 
@@ -87,6 +87,9 @@ def main(namespace):
     import pandas as pd
 
     from source.algo.coldstart.registry import get_model_class
+    from scripts.analyze_selected_features import save_analysis
+    from scripts.plot_results import plot_completed_run
+    from source.analysis.dataset_stats import dataset_statistics
     from source.analysis.feature_shift import window_feature_shift
     from source.analysis.selected_features import feature_type_counts, selected_matrix_statistics
     from source.data_prep.splits.base import describe_stage
@@ -195,21 +198,24 @@ def main(namespace):
 
     dir_to_save = output_directory(namespace)
     os.makedirs(dir_to_save, exist_ok=True)
+    pd.DataFrame([dataset_statistics(dataset['events'])]).to_csv(os.path.join(dir_to_save, 'dataset_stats.csv'), index=False)
     selection_diagnostics.save(dir_to_save)
     results = pd.concat(results, ignore_index=True)
     results.to_csv(os.path.join(dir_to_save, 'results.csv'), index=False)
     pd.concat(trials, ignore_index=True).to_csv(os.path.join(dir_to_save, 'trials.csv'), index=False)
     pd.DataFrame(selection_stats).to_csv(os.path.join(dir_to_save, 'selection_stats.csv'), index=False)
     pd.DataFrame(window_feature_shift(dataset, windows)).to_csv(os.path.join(dir_to_save, 'feature_shift.csv'), index=False)
-    with open(os.path.join(dir_to_save, 'selections.jsonl'), 'w') as stream:
+    with open(os.path.join(dir_to_save, 'selections.jsonl'), 'w', encoding='utf-8') as stream:
         for row in selections:
             stream.write(json.dumps(row, ensure_ascii=False) + '\n')
-    with open(os.path.join(dir_to_save, 'config.yaml'), 'w') as stream:
+    with open(os.path.join(dir_to_save, 'config.yaml'), 'w', encoding='utf-8') as stream:
         yaml.safe_dump(
             {**vars(namespace), 'dataset_config': dataset_config, 'time_split_config': time_split_config},
             stream, sort_keys=False, allow_unicode=True,
         )
     print(f'selection cache: {selection_cache.hits} hits, {selection_cache.misses} misses')
+    save_analysis(dir_to_save)
+    plot_completed_run(results, namespace, dir_to_save)
     print(f'saved to {dir_to_save}')
     return results
 

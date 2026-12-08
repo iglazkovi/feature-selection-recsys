@@ -26,6 +26,12 @@ def build_stage(dataset, train_items, train_events, eval_events, warm_users, min
     item_features = dataset['features'][train_items]
     columns = np.flatnonzero(np.asarray((item_features != 0).sum(axis=0)).ravel() >= min_feature_count)
 
+    test_users = eval_events['user'].unique()
+    train_users = train_events['user'].unique()
+    new_users = np.setdiff1d(test_users, train_users).size
+    new_items = eval_events['item'].nunique()
+    total_users = len(train_users) + new_users
+    total_items = len(train_items) + new_items
     eval_events = eval_events[warm_users[eval_events['user'].to_numpy()]]
     eval_items = np.sort(eval_events['item'].unique())
     eval_events = (
@@ -34,6 +40,8 @@ def build_stage(dataset, train_items, train_events, eval_events, warm_users, min
         .reset_index(drop=True)
     )
     return {
+        'new_user_fraction': new_users / total_users if total_users else np.nan,
+        'new_item_fraction': new_items / total_items if total_items else np.nan,
         'train': train,
         'features': item_features[:, columns],
         'cold_item_features': dataset['features'][eval_items][:, columns],

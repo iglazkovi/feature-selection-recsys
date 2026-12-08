@@ -150,15 +150,16 @@ def selected_matrix_statistics(
     cold_counts = np.asarray(cold.getnnz(axis=1)).ravel()
 
     def distribution(prefix, values):
-        if len(values) == 0:
-            return {f"{prefix}_{name}": math.nan for name in ("mean", "median", "q10", "q90")}
-        return {
-            f"{prefix}_mean": float(np.mean(values)),
-            f"{prefix}_median": float(np.median(values)),
-            f"{prefix}_q10": float(np.quantile(values, 0.1)),
-            f"{prefix}_q90": float(np.quantile(values, 0.9)),
+        result = {
+            f"{prefix}_mean": float(np.mean(values)) if len(values) else math.nan,
+            f"{prefix}_q10": float(np.quantile(values, 0.1)) if len(values) else math.nan,
+            f"{prefix}_q90": float(np.quantile(values, 0.9)) if len(values) else math.nan,
         }
+        if prefix == "interaction_support":
+            result[f"{prefix}_median"] = float(np.median(values)) if len(values) else math.nan
+        return result
 
+    probabilities = document_frequency / warm.shape[0] if warm.shape[0] else np.array([])
     top_count = max(1, int(math.ceil(0.1 * len(document_frequency)))) if len(document_frequency) else 0
     top_share = (
         float(np.sort(document_frequency)[-top_count:].sum() / document_frequency.sum())
@@ -166,6 +167,8 @@ def selected_matrix_statistics(
     )
     result = {
         "selected_count": len(indices),
+        "input_feature_count": warm_features.shape[1],
+        "feature_density": probabilities.mean() if probabilities.size else math.nan,
         "warm_item_coverage": float(np.mean(warm_counts > 0)) if len(warm_counts) else math.nan,
         "cold_item_coverage": float(np.mean(cold_counts > 0)) if len(cold_counts) else math.nan,
         "warm_features_per_item": float(np.mean(warm_counts)) if len(warm_counts) else math.nan,

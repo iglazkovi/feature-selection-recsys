@@ -5,7 +5,7 @@ import pytest
 from scripts.coldstart import main, parse_args
 
 DATA_PATH = Path(__file__).resolve().parents[1] / 'data'
-DATASETS = ['amazon_video_games', 'ebnerd', 'mind', 'goodreads_crime', 'hm', 'kion', 'steam', 'beeradvocate']
+DATASETS = ['amazon_video_games', 'amazon_beauty', 'amazon_beauty_2014', 'amazon_video_games_2018', 'ebnerd', 'mind', 'goodreads_crime', 'hm', 'kion', 'steam', 'beeradvocate']
 
 
 def run_experiment(tmp_path, dataset, *args):
@@ -26,6 +26,9 @@ def test_experiment_on_dataset(tmp_path, dataset):
     results = run_experiment(tmp_path, dataset, '--models', 'popular', 'itemknn', '--selection', 'all', '--percentiles', '1.0')
     assert (tmp_path / 'experiment' / 'temporal' / dataset / 'all_remaining' / 'results.csv').is_file()
     assert set(results['model']) == {'popular', 'itemknn'}
+    plots = tmp_path / 'experiment' / 'temporal' / dataset / 'all_remaining' / 'plots'
+    for model in ['popular', 'itemknn']:
+        assert (plots / f'NDCG_at_10_{model}_{dataset}.png').stat().st_size > 0
 
 
 @pytest.mark.parametrize('split', ['temporal', 'random'])
