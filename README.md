@@ -57,19 +57,6 @@ python scripts/prepare_data.py amazon_video_games
 
 `hm` скачивается вручную с Kaggle: перед запуском `prepare_data.py` положите `articles.csv` и `transactions_train.csv` в `data/hm/raw`.
 
-### Прямые ссылки на файлы Amazon
-
-У релизов 2014, 2018 и 2023 отдельные страницы описания. Все архивы, которые скачивает `prepare_data.py`, размещены на сервере [McAuley Lab](https://mcauleylab.ucsd.edu/public_datasets/data/). Для каждого датасета скрипт скачивает файл взаимодействий 5-core и отдельный архив метаданных категории. При подготовке используются метаданные товаров из файла взаимодействий.
-
-| Имя | Взаимодействия 5-core | Метаданные |
-|---|---|---|
-| `amazon_video_games` (2023) | [Video_Games.csv.gz](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/5core/rating_only/Video_Games.csv.gz) | [meta_Video_Games.jsonl.gz](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/meta_categories/meta_Video_Games.jsonl.gz) |
-| `amazon_beauty` (2023) | [All_Beauty.csv.gz](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/5core/rating_only/All_Beauty.csv.gz) | [meta_All_Beauty.jsonl.gz](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/meta_categories/meta_All_Beauty.jsonl.gz) |
-| `amazon_video_games_2018` | [Video_Games_5.json.gz](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_v2/categoryFilesSmall/Video_Games_5.json.gz) | [meta_Video_Games.json.gz](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_v2/metaFiles2/meta_Video_Games.json.gz) |
-| `amazon_beauty_2014` | [reviews_Beauty_5.json.gz](https://mcauleylab.ucsd.edu/public_datasets/data/amazon/categoryFiles/reviews_Beauty_5.json.gz) | [meta_Beauty.json.gz](https://mcauleylab.ucsd.edu/public_datasets/data/amazon/categoryFiles/meta_Beauty.json.gz) |
-
-Для релиза 2023 используются файлы из раздела **Before Data Splitting**, чтобы разбиение выполнял сам проект. Архив рейтингов All Beauty 2023 сохраняется локально как `All_Beauty_5core.csv.gz`. У McAuley Lab `All_Beauty` и `Beauty_and_Personal_Care` — разные категории.
-
 ### Статистика датасетов
 
 Подсчёт ведётся после фильтрации, до разбиения на окна. Взаимодействием считается уникальная пара «пользователь — объект».
