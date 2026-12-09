@@ -12,6 +12,7 @@ import matplotlib
 matplotlib.use('Agg')
 
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator, PercentFormatter
 import pandas as pd
 
 SELECTION_COLORS = {
@@ -59,7 +60,7 @@ def selection_colors(summary):
 def draw_lines(axis, frame, x, metric, colors):
     for selection, color in colors.items():
         group = frame[frame['selection'] == selection].sort_values(x)
-        if group.empty:
+        if not group[metric].notna().any():
             continue
         axis.plot(group[x], group[metric], color=color, linewidth=2.5, marker='o', markersize=5,
                   markeredgecolor=SURFACE, markeredgewidth=1.5, label=selection)
@@ -88,6 +89,16 @@ def expand_bounds(results):
             if missing.any():
                 parts.append(first.loc[missing].assign(percentile=percentile))
     return pd.concat(parts, ignore_index=True)
+
+
+def relative_to_all(frame, metric):
+    # The caller has already fixed the dataset, model and scope.
+    keys = ['window', 'step', 'percentile']
+    baseline = frame.loc[frame['selection'] == 'all'].set_index(keys)[metric]
+    relative = frame.loc[frame['selection'] != 'all'].join(baseline.rename('all_score'), on=keys)
+    denominator = relative['all_score'].where(relative['all_score'] != 0)
+    relative[metric] = 100 * relative[metric] / denominator
+    return relative
 
 
 def read_stats(directory, name):
@@ -164,33 +175,56 @@ def plot_dataset(dataset, data, args, percentile, path, colors, directory):
     header = dataset_header(read_stats(directory, 'dataset_stats.csv'))
     present = set(data['selection'])
     methods = [method for method in colors if method in present]
+    absolute_colors = {method: colors[method] for method in methods}
+    relative_colors = {method: color for method, color in absolute_colors.items() if method != 'all'}
     row_height = max(3.5, .29 * (len(methods) + 1) + 1)
-    figure, axes = plt.subplots(len(windows), 3, figsize=(19, row_height * len(windows) + 1.45),
-                                gridspec_kw={'width_ratios': [1, 1, 1.35]},
-                                sharey=True, squeeze=False, facecolor=SURFACE)
+    figure, axes = plt.subplots(len(windows), 4, figsize=(24, row_height * len(windows) + 1.45),
+                                gridspec_kw={'width_ratios': [1, 1, 1, 1.35]},
+                                squeeze=False, facecolor=SURFACE)
+    for column in (1, 2):
+        for axis in axes[1:, column]:
+            axis.sharey(axes[0, column])
+
+    absolute = data[(data['percentile'] == percentile) & (data['step'] > 0)]
+    relative = relative_to_all(data, args.metric)
+    panels = [(absolute, 'step', 'Known users (k)', f'{percentile * 100:g}% features')]
+    first_step = 0 if args.step == 1 else args.step
+    for step in (first_step, 1):
+        panels.append((relative[relative['step'] == step], 'percentile', 'Features retained (%)', f'k = {step}'))
+
     handles = {}
-    for column, (x, fixed, value, xlabel) in enumerate([
-        ('step', 'percentile', percentile, 'Known users (k)'),
-        ('percentile', 'step', args.step, 'Features retained (%)'),
-    ]):
-        subset = data[data[fixed] == value]
-        values = sorted(subset[x].unique())
+    for column, (subset, x, xlabel, detail) in enumerate(panels):
+        is_relative = column > 0
+        line_colors = relative_colors if is_relative else absolute_colors
+        ylabel = f'{args.metric} (% of all)' if is_relative else args.metric
+        values = sorted((data if is_relative else subset)[x].unique())
+        ticks = [f'{v * 100:g}' if x == 'percentile' else f'{v:g}' for v in values]
         for axis, window in zip(axes[:, column], windows):
-            panel = subset[subset['window'] == window]
-            draw_lines(axis, panel, x, args.metric, colors)
-            detail = f'{percentile * 100:g}% features'
-            ticks = [f'{v:g}' for v in values]
-            if x == 'percentile':
-                axis.set_xscale('log')
-                axis.minorticks_off()
-                ticks = [f'{v * 100:g}' for v in values]
-                detail = f'k = {args.step}'
+            panel = subset[(subset['window'] == window) & subset['selection'].isin(line_colors)]
+            draw_lines(axis, panel, x, args.metric, line_colors)
+            if is_relative:
+                axis.axhline(100, color=TEXT_SECONDARY, linestyle='--', linewidth=1)
+                axis.yaxis.set_major_formatter(PercentFormatter(xmax=100, decimals=0))
+                if min(values) > 0:
+                    axis.set_xscale('log')
+                    axis.minorticks_off()
+            else:
+                axis.ticklabel_format(axis='y', style='plain', useOffset=False)
             axis.set_xticks(values, ticks)
-            style_axis(axis, '', f'{xlabel}\n{args.model} · {detail} · Window {window}', args.metric)
-            if panel.empty:
-                axis.text(0.5, 0.5, 'No data', transform=axis.transAxes, ha='center')
+            style_axis(axis, '', f'{xlabel}\n{args.model} · {detail} · Window {window}', ylabel)
+            if not panel[args.metric].notna().any():
+                message = 'No usable baseline' if is_relative and not panel.empty else 'No data'
+                axis.text(0.5, 0.5, message, transform=axis.transAxes, ha='center')
             handles.update(zip(*reversed(axis.get_legend_handles_labels())))
-    for axis, window in zip(axes[:, 2], windows):
+
+    step_one_scores = relative.loc[
+        (relative['step'] == 1) & relative['selection'].isin(relative_colors), args.metric
+    ].dropna()
+    if not step_one_scores.empty and step_one_scores.between(80, 110).all():
+        axes[0, 2].set_ylim(80, 110)
+        axes[0, 2].yaxis.set_major_locator(MultipleLocator(5))
+
+    for axis, window in zip(axes[:, 3], windows):
         draw_window_stats(axis, stats, shift, window, args.model, percentile, methods)
     labels = [name for name in colors if name in handles]
     legend_columns = min(5, max(1, len(labels)))
@@ -211,22 +245,21 @@ def build_plots(results, args, run_dir=None):
     if args.model not in set(results['model']):
         sys.exit(f"No results for model {args.model}. Available models: {sorted(set(results['model']))}.")
     results = results[(results['model'] == args.model) & (results['scope'] == args.scope)]
-    if args.selection:
-        results = results[results['selection'].isin(args.selection)]
     frame = expand_bounds(results)
-    at_step = frame[frame['step'] == args.step]
-    if at_step.empty:
-        sys.exit(f"No results for step {args.step}. Available steps: {sorted(set(frame['step']))}.")
-    percentiles = sorted(at_step['percentile'].unique())
+    displayed = frame[frame['selection'].isin(args.selection)] if args.selection else frame
+    if displayed.empty:
+        sys.exit(f'No results for model {args.model} with the requested scope and selectors.')
+    at_step = displayed[displayed['step'] == args.step]
+    percentiles = sorted((displayed if at_step.empty else at_step)['percentile'].unique())
     percentile = args.percentile if args.percentile is not None else percentiles[len(percentiles) // 2]
-    at_percentile = frame[frame['percentile'] == percentile]
-    if at_percentile.empty:
+    if percentile not in set(displayed['percentile']):
         sys.exit(f'No results for feature fraction {percentile:g}. Available fractions: {percentiles}.')
 
     output_dir = os.path.join(args.exp_dir, 'plots')
     os.makedirs(output_dir, exist_ok=True)
     tag = args.metric.replace('@', '_at_')
-    colors = selection_colors(frame)
+    colors = selection_colors(displayed)
+    frame = frame[frame['dataset'].isin(displayed['dataset']) & frame['selection'].isin([*colors, 'all'])]
     for dataset, data in frame.groupby('dataset'):
         path = os.path.join(output_dir, f'{tag}_{args.model}_{dataset}.png')
         directory = Path(run_dir) if run_dir is not None else (
@@ -239,7 +272,7 @@ def plot_completed_run(results, namespace, directory):
     for model, frame in overall.groupby('model', sort=False):
         args = argparse.Namespace(exp_dir=directory, model=model, scope='overall', selection=None,
                                   metric=f'{namespace.target_metric}@{namespace.topn}',
-                                  step=int(frame['step'].min()), percentile=None)
+                                  step=0, percentile=None)
         build_plots(frame, args, run_dir=directory)
 
 
@@ -251,7 +284,7 @@ def parse_args(argv=None):
     parser.add_argument('--model', type=str, default='itemknn')
     parser.add_argument('--metric', type=str, default='NDCG@10')
     parser.add_argument('--scope', type=str, default='overall', choices=['overall', 'metadata_available', 'pure_cold'])
-    parser.add_argument('--step', type=int, default=0, help='step used in the plot by feature fraction')
+    parser.add_argument('--step', type=int, default=0, help='step used in the second column (step 1 is shown separately)')
     parser.add_argument('--percentile', type=float, default=None, help='feature fraction used in the plot by step, the median one by default')
     parser.add_argument('--selection', nargs='+', type=str, default=None, help='selection methods to show, all by default')
     return parser.parse_args(argv)

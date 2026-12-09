@@ -34,6 +34,8 @@ def score_items(model, features, holdout, warm_users, data_description, topn, ch
 
     topn = min(max(int(topn), 0), int(warm_users.sum()))
     holdout = holdout.reset_index(drop=True)
+    has_candidate_exclusions = 'excluded_users' in holdout
+    excluded_users = holdout.get('excluded_users', holdout['known'])
     chunk_size = resolve_chunk_size(chunk_size, num_items, data_description['n_users'])
     per_item = {metric: np.zeros(num_items) for metric in METRICS}
     predicted = np.empty((num_items, topn), dtype=np.intp)
@@ -47,10 +49,14 @@ def score_items(model, features, holdout, warm_users, data_description, topn, ch
             batch_scores = predict(start, stop)
         scores = np.array(batch_scores, dtype=np.float64)
         scores[:, ~warm_users] = -np.inf
-        for pos, known_users in enumerate(known):
-            scores[pos, known_users] = -np.inf
+        for pos, excluded in enumerate(excluded_users.iloc[start:stop]):
+            scores[pos, excluded] = -np.inf
         predicted_users = topn_recommendations(scores, topn=topn)
         assert predicted_users.shape[0] == stop - start
+        if has_candidate_exclusions:
+            # A short candidate list can leave masked entries at the end of the top-k array.
+            ranked_scores = np.take_along_axis(scores, predicted_users, axis=1)
+            predicted_users[np.isneginf(ranked_scores)] = -1
         predicted[start:stop] = predicted_users
 
         for pos, holdout_users in enumerate(holdout['target'].iloc[start:stop]):
@@ -97,7 +103,8 @@ def user_group_metrics(predicted, holdout, groups, topn):
 def summarize(per_item, predicted, holdout, mask, n_warm, topn):
     num_items = int(mask.sum())
     results = {f'{metric}@{topn}': float(values[mask].mean()) if num_items else 0.0 for metric, values in per_item.items()}
-    results[f'COV@{topn}'] = len(np.unique(predicted[mask])) / n_warm if num_items and n_warm else 0.0
+    covered = np.unique(predicted[mask])
+    results[f'COV@{topn}'] = np.count_nonzero(covered >= 0) / n_warm if num_items and n_warm else 0.0
     results['N_items'] = num_items
     results['N_targets'] = int(holdout['target'][mask].map(len).sum()) if num_items else 0
     return results
