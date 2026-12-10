@@ -12,12 +12,12 @@ import matplotlib
 matplotlib.use('Agg')
 
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MultipleLocator, PercentFormatter
+from matplotlib.ticker import PercentFormatter
 import pandas as pd
 
 SELECTION_COLORS = {
-    'no': '#2a78d6',
-    'all': '#eb6834',
+    'no': '#504d48',
+    'all': '#77746f',
     'random': '#1baf7a',
     'frequent': '#eda100',
     'popular': '#e87ba4',
@@ -26,6 +26,10 @@ SELECTION_COLORS = {
     'canonical': '#e34948',
     'canonical_maxvol_als': '#7c4b24',
     'canonical_maxvol_freq': '#087f8c',
+}
+BASELINE_STYLES = {
+    'all': {'color': SELECTION_COLORS['all'], 'linewidth': 2.0, 'linestyle': (0, (5, 3))},
+    'no': {'linestyle': (0, (3, 2)), 'zorder': 3},
 }
 BOUNDS = ['no', 'all']
 SURFACE = '#fcfcfb'
@@ -62,8 +66,9 @@ def draw_lines(axis, frame, x, metric, colors):
         group = frame[frame['selection'] == selection].sort_values(x)
         if not group[metric].notna().any():
             continue
-        axis.plot(group[x], group[metric], color=color, linewidth=2.5, marker='o', markersize=5,
-                  markeredgecolor=SURFACE, markeredgewidth=1.5, label=selection)
+        style = {'color': color, 'linewidth': 2.5, **BASELINE_STYLES.get(selection, {})}
+        axis.plot(group[x], group[metric], marker='o', markersize=5, clip_on=False,
+                  markeredgecolor=SURFACE, markeredgewidth=1.5, label=selection, **style)
 
 
 def load_results(exp_dir, split, time_split):
@@ -181,48 +186,45 @@ def plot_dataset(dataset, data, args, percentile, path, colors, directory):
     figure, axes = plt.subplots(len(windows), 4, figsize=(24, row_height * len(windows) + 1.45),
                                 gridspec_kw={'width_ratios': [1, 1, 1, 1.35]},
                                 squeeze=False, facecolor=SURFACE)
-    for column in (1, 2):
-        for axis in axes[1:, column]:
-            axis.sharey(axes[0, column])
 
     absolute = data[(data['percentile'] == percentile) & (data['step'] > 0)]
-    relative = relative_to_all(data, args.metric)
     panels = [(absolute, 'step', 'Known users (k)', f'{percentile * 100:g}% features')]
     first_step = 0 if args.step == 1 else args.step
     for step in (first_step, 1):
-        panels.append((relative[relative['step'] == step], 'percentile', 'Features retained (%)', f'k = {step}'))
+        panels.append((data[data['step'] == step], 'percentile', 'Features retained (%)', f'k = {step}'))
 
     handles = {}
     for column, (subset, x, xlabel, detail) in enumerate(panels):
-        is_relative = column > 0
-        line_colors = relative_colors if is_relative else absolute_colors
-        ylabel = f'{args.metric} (% of all)' if is_relative else args.metric
-        values = sorted((data if is_relative else subset)[x].unique())
-        ticks = [f'{v * 100:g}' if x == 'percentile' else f'{v:g}' for v in values]
+        by_fraction = x == 'percentile'
+        values = sorted((data if by_fraction else subset)[x].unique())
+        ticks = [f'{v * 100:g}' if by_fraction else f'{v:g}' for v in values]
         for axis, window in zip(axes[:, column], windows):
-            panel = subset[(subset['window'] == window) & subset['selection'].isin(line_colors)]
+            panel = subset[subset['window'] == window]
+            zero_baseline = by_fraction and panel.loc[panel['selection'] == 'all', args.metric].eq(0).any()
+            is_relative = by_fraction and not zero_baseline
+            line_colors = relative_colors if is_relative else absolute_colors
+            ylabel = f'{args.metric} (% of all)' if is_relative else args.metric
+            if is_relative:
+                panel = relative_to_all(panel, args.metric)
+            panel = panel[panel['selection'].isin(line_colors)]
             draw_lines(axis, panel, x, args.metric, line_colors)
             if is_relative:
-                axis.axhline(100, color=TEXT_SECONDARY, linestyle='--', linewidth=1)
+                axis.axhline(100, **BASELINE_STYLES['all'])
                 axis.yaxis.set_major_formatter(PercentFormatter(xmax=100, decimals=0))
-                if min(values) > 0:
-                    axis.set_xscale('log')
-                    axis.minorticks_off()
             else:
                 axis.ticklabel_format(axis='y', style='plain', useOffset=False)
+            if by_fraction and values[0] > 0:
+                axis.set_xscale('log')
+                axis.minorticks_off()
             axis.set_xticks(values, ticks)
-            style_axis(axis, '', f'{xlabel}\n{args.model} · {detail} · Window {window}', ylabel)
+            if values:
+                axis.set_xlim(left=values[0])
+            title = 'all = 0' if zero_baseline else ''
+            style_axis(axis, title, f'{xlabel}\n{args.model} · {detail} · Window {window}', ylabel)
             if not panel[args.metric].notna().any():
                 message = 'No usable baseline' if is_relative and not panel.empty else 'No data'
                 axis.text(0.5, 0.5, message, transform=axis.transAxes, ha='center')
             handles.update(zip(*reversed(axis.get_legend_handles_labels())))
-
-    step_one_scores = relative.loc[
-        (relative['step'] == 1) & relative['selection'].isin(relative_colors), args.metric
-    ].dropna()
-    if not step_one_scores.empty and step_one_scores.between(80, 110).all():
-        axes[0, 2].set_ylim(80, 110)
-        axes[0, 2].yaxis.set_major_locator(MultipleLocator(5))
 
     for axis, window in zip(axes[:, 3], windows):
         draw_window_stats(axis, stats, shift, window, args.model, percentile, methods)

@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-dataset="${1:-amazon_beauty}"
+dataset="${1:-beeradvocate}"
 experiment="${2:-itemknn_hybridsvd_fixed_holdout_${dataset}_v1}"
 trials="${3:-9}"
 
