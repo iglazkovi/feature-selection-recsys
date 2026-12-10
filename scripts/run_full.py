@@ -10,7 +10,7 @@ except ModuleNotFoundError:
 
 import coldstart
 from source.algo.coldstart.registry import MODEL_SPECS
-from source.data_prep.data_loader import LOADERS
+from source.data_prep.data_loader import LOADERS, prepared_path
 
 PERCENTILES = [0.02, 0.05, 0.1, 0.2, 0.5]
 
@@ -18,7 +18,7 @@ PERCENTILES = [0.02, 0.05, 0.1, 0.2, 0.5]
 def prepared_datasets(names, dataset_path):
     sizes = {}
     for name in names:
-        path = os.path.join(dataset_path, name, 'interactions.parquet')
+        path = prepared_path(dataset_path, name) / 'interactions.parquet'
         if os.path.isfile(path):
             sizes[name] = os.path.getsize(path)
         else:

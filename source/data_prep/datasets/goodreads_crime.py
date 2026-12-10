@@ -7,7 +7,7 @@ from array import array
 import numpy as np
 import pandas as pd
 
-from source.data_prep.dataprep import bucketize, build_features, load_prepared, save_prepared
+from source.data_prep.dataprep import combine_text, load_prepared, save_prepared
 
 BASE_URL = 'https://mcauleylab.ucsd.edu/public_datasets/gdrive/goodreads/byGenre'
 INTERACTIONS = 'goodreads_interactions_mystery_thriller_crime.json.gz'
@@ -54,6 +54,7 @@ def read_books(path):
                 'series': row.get('series', []),
                 'year': row.get('publication_year') or None,
                 'pages': row.get('num_pages') or None,
+                'text': combine_text(row.get('title'), row.get('description')),
             })
     return pd.DataFrame(rows).drop_duplicates('item')
 
@@ -64,17 +65,16 @@ def prepare(raw_dir, out_dir, params):
     end = pd.Timestamp(params.get('end', '2018-01-01')).timestamp()
     interactions = interactions[(interactions['timestamp'] >= start) & (interactions['timestamp'] < end)]
     books = read_books(os.path.join(raw_dir, BOOKS))
-    features, vocab = build_features(books['item'], {
+    categories = {
         'author': books['author'],
         'publisher': books['publisher'],
         'language': books['language'],
         'format': books['format'],
         'ebook': books['ebook'],
         'series': books['series'],
-        'decade': bucketize(books['year'], list(range(1800, 2031, 10))),
-        'pages': bucketize(books['pages'], [0, 100, 200, 300, 400, 500, 700, 1000, 100000]),
-    }, min_count=params.get('min_count', 2))
-    save_prepared(out_dir, {'interactions': interactions, 'features': features, 'items': books['item'].to_numpy(), 'vocab': vocab})
+    }
+    save_prepared(out_dir, interactions, books['item'], categories, text=books['text'],
+                  numeric={'publication_year': books['year'], 'pages': books['pages']})
 
 
 def load(config):

@@ -4,7 +4,7 @@ import zipfile
 
 import pandas as pd
 
-from source.data_prep.dataprep import build_features, load_prepared, save_prepared, to_seconds
+from source.data_prep.dataprep import combine_text, load_prepared, save_prepared, to_seconds
 
 URLS = {
     'ebnerd_small.zip': 'https://ebnerd-dataset.s3.eu-west-1.amazonaws.com/ebnerd_small.zip',
@@ -28,7 +28,7 @@ def prepare(raw_dir, out_dir, params):
     interactions = interactions.assign(item=interactions['item'].astype('int64'), timestamp=to_seconds(interactions['timestamp']))
 
     articles = read_parquet(archive, 'articles.parquet')
-    features, vocab = build_features(articles['article_id'], {
+    categories = {
         'category': articles['category_str'],
         'subcategory': articles['subcategory'],
         'topic': articles['topics'],
@@ -37,8 +37,10 @@ def prepare(raw_dir, out_dir, params):
         'type': articles['article_type'],
         'sentiment': articles['sentiment_label'],
         'premium': articles['premium'].map({True: 'yes', False: 'no'}),
-    }, min_count=params.get('min_count', 2))
-    save_prepared(out_dir, {'interactions': interactions, 'features': features, 'items': articles['article_id'].to_numpy(), 'vocab': vocab})
+    }
+    text = (combine_text(*fields) for fields in articles[['title', 'subtitle', 'body']].itertuples(index=False, name=None))
+    save_prepared(out_dir, interactions, articles['article_id'], categories, text=text,
+                  numeric={'sentiment_score': articles['sentiment_score']})
 
 
 def load(config):

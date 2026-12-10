@@ -154,10 +154,11 @@ def draw_window_stats(axis, stats, shift, window, model, percentile, methods):
     inputs = stats['input_feature_count'].dropna() if 'input_feature_count' in stats else []
     title = (f'Window {window}   ·   {percentile * 100:g}% retained   ·   '
              f'{format_stat(next(iter(inputs), None), 0)} input features')
+    overlap_label = 'Categorical overlap' if shared.get('feature_scope') == 'categorical' else 'Train/test overlap'
     context = '    ·    '.join(label + ' ' + format_stat(shared.get(key), 1, True)
                               for label, key in [('New items', 'new_item_fraction'),
                                                  ('New users', 'new_user_fraction'),
-                                                 ('Train/test overlap', 'train_test_feature_overlap')])
+                                                 (overlap_label, 'train_test_feature_overlap')])
     axis.text(0, .98, title, transform=axis.transAxes, va='top', weight='bold')
     axis.text(0, .88, context, transform=axis.transAxes, va='top', fontsize=9)
     table = axis.table(cellText=rows, colLabels=['Selector', 'Kept', 'Density', 'Feat/item',

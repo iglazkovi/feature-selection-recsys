@@ -2,7 +2,7 @@ import os
 
 import pandas as pd
 
-from source.data_prep.dataprep import build_features, load_prepared, save_prepared, to_seconds
+from source.data_prep.dataprep import combine_text, load_prepared, save_prepared, to_seconds
 
 URLS = {}
 MANUAL = (
@@ -33,13 +33,11 @@ def prepare(raw_dir, out_dir, params):
         'item': transactions['article_id'],
         'timestamp': to_seconds(transactions['t_dat']),
     })
-    articles = pd.read_csv(os.path.join(raw_dir, 'articles.csv'), usecols=['article_id', *ARTICLE_COLUMNS])
-    features, vocab = build_features(
-        articles['article_id'],
-        {column.removesuffix('_name'): articles[column] for column in ARTICLE_COLUMNS},
-        min_count=params.get('min_count', 2),
-    )
-    save_prepared(out_dir, {'interactions': interactions, 'features': features, 'items': articles['article_id'].to_numpy(), 'vocab': vocab})
+    text_columns = ['prod_name', 'detail_desc']
+    articles = pd.read_csv(os.path.join(raw_dir, 'articles.csv'), usecols=['article_id', *ARTICLE_COLUMNS, *text_columns])
+    categories = {column.removesuffix('_name'): articles[column] for column in ARTICLE_COLUMNS}
+    text = (combine_text(*fields) for fields in articles[text_columns].itertuples(index=False, name=None))
+    save_prepared(out_dir, interactions, articles['article_id'], categories, text=text)
 
 
 def load(config):

@@ -5,7 +5,8 @@ import os
 import numpy as np
 import pandas as pd
 
-from source.data_prep.dataprep import build_features, load_prepared, save_prepared
+from source.data_prep.dataprep import combine_text, load_prepared, save_prepared
+from source.data_prep.datasets.amazon_reviews import catalog_price
 
 URLS = {
     'Video_Games_5.json.gz': 'https://mcauleylab.ucsd.edu/public_datasets/data/amazon_v2/categoryFilesSmall/Video_Games_5.json.gz',
@@ -37,14 +38,15 @@ def prepare(raw_dir, out_dir, params):
     known_items = set(interactions['item'])
     meta = pd.DataFrame(
         [
-            (row['asin'], clean_brand(row.get('brand')), clean_categories(row.get('category')))
+            (row['asin'], clean_brand(row.get('brand')), clean_categories(row.get('category')),
+             combine_text(row.get('title'), row.get('description'), row.get('feature')), catalog_price(row.get('price')))
             for row in read_lines(os.path.join(raw_dir, 'meta_Video_Games.json.gz'))
             if row.get('asin') in known_items
         ],
-        columns=['item', 'brand', 'category'],
+        columns=['item', 'brand', 'category', 'text', 'price'],
     ).drop_duplicates('item')
-    features, vocab = build_features(meta['item'], {'brand': meta['brand'], 'category': meta['category']}, min_count=params.get('min_count', 2))
-    save_prepared(out_dir, {'interactions': interactions, 'features': features, 'items': meta['item'].to_numpy(), 'vocab': vocab})
+    save_prepared(out_dir, interactions, meta['item'], {'brand': meta['brand'], 'category': meta['category']},
+                  text=meta['text'], numeric={'price': meta['price']})
 
 
 def load(config):

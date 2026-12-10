@@ -12,7 +12,7 @@ class _Runtime(FeatureSelectionCache):
 
 
 class CoVerSelector(BaseFeatureSelector):
-    diagnostics_version = 3
+    diagnostics_version = 4
 
     @classmethod
     def prepare_param_grid(cls, param_grid, n_items, n_features, percentage):

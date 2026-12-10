@@ -4,7 +4,7 @@ import os
 
 import pandas as pd
 
-from source.data_prep.dataprep import build_features, load_prepared, save_prepared, to_seconds
+from source.data_prep.dataprep import combine_text, load_prepared, save_prepared, to_seconds
 
 PARTS = ['train', 'dev']
 URLS = {
@@ -38,12 +38,13 @@ def prepare(raw_dir, out_dir, params):
         pd.read_csv(os.path.join(raw_dir, part, 'news.tsv'), sep='\t', header=None, names=NEWS_COLUMNS, quoting=csv.QUOTE_NONE)
         for part in PARTS
     ], ignore_index=True).drop_duplicates('item')
-    features, vocab = build_features(news['item'], {
+    categories = {
         'category': news['category'],
         'subcategory': news['subcategory'],
         'entity': [entity_ids(title, abstract) for title, abstract in zip(news['title_entities'], news['abstract_entities'])],
-    }, min_count=params.get('min_count', 2))
-    save_prepared(out_dir, {'interactions': interactions, 'features': features, 'items': news['item'].to_numpy(), 'vocab': vocab})
+    }
+    text = (combine_text(title, abstract) for title, abstract in zip(news['title'], news['abstract']))
+    save_prepared(out_dir, interactions, news['item'], categories, text=text)
 
 
 def load(config):

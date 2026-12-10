@@ -8,7 +8,7 @@ def random_stage(dataset, train_items, eval_items, config):
     train_events = events[events['item'].isin(train_items)]
     eval_events = events[events['item'].isin(eval_items)]
     warm_users = warm_mask(train_events, dataset['n_users'], config.get('min_user_interactions', 1))
-    return build_stage(dataset, train_items, train_events, eval_events, warm_users, config.get('min_feature_count', 1))
+    return build_stage(dataset, train_items, train_events, eval_events, warm_users, config)
 
 
 def make_windows(dataset, config):

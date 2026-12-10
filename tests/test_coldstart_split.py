@@ -1,8 +1,10 @@
 import numpy as np
 import pandas as pd
+import pytest
 from scipy.sparse import csr_matrix
 
 from source.data_prep.dataprep import normalize
+from source.data_prep.splits.content import stage_features
 from source.data_prep.splits.random import make_windows
 
 
@@ -61,3 +63,36 @@ def test_window_fractions_include_users_before_warm_filter():
     assert stats['new_item_fraction'] == .5
     assert stats['new_user_fraction'] == .5
     assert np.isnan(stats['train_test_feature_overlap'])
+
+
+def test_mixed_features_use_only_training_documents_and_numeric_scale():
+    from source.selection._vendor.cover.feature_transformer import tfidf
+
+    data = {
+        'features': csr_matrix([[1, 0], [1, 0], [0, 1], [0, 0]]),
+        'vocab': np.array(['genre=drama', 'genre=comedy']),
+        'content': pd.DataFrame({
+            'text': ['series space', 'series drama', 'space orphan', None],
+            'num=price': [5.5, 10.0, 100.0, np.nan],
+        }),
+    }
+    config = {'min_feature_count': 1}
+    train, test, names, n_categorical = stage_features(data, [0, 1], [2, 3], config)
+    assert names.tolist() == ['genre=drama', 'num=price', 'text=drama', 'text=series', 'text=space']
+    assert n_categorical == 1
+    assert train[0, 1] == pytest.approx(.55)
+    assert test[0, 1] == pytest.approx(10.)
+    assert test[0, 4] == pytest.approx(1.)
+    assert test[1].nnz == 0
+    assert train[0, 4] > train[0, 3]
+    weighted = tfidf(train, None, {'n_categorical_features': n_categorical}, None)
+    assert (weighted[:, 1:] != train[:, 1:]).nnz == 0
+
+
+def test_text_features_drop_unknown_corpus_and_allow_empty_eval():
+    from source.data_prep.splits.content import text_features
+
+    train, test, names = text_features(pd.Series(['only', 'singleton']), pd.Series(['only']), 2, 10)
+    assert (train.shape, test.shape, names) == ((2, 0), (1, 0), [])
+    train, test, names = text_features(pd.Series(['used', 'used']), pd.Series([], dtype=str), 2, 10)
+    assert (train.shape, test.shape, names) == ((2, 1), (0, 1), ['text=used'])

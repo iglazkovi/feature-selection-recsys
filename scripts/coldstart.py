@@ -37,6 +37,8 @@ def load_dataset_config(namespace):
         'min_feature_count': dataset_config.get('min_feature_count', 1),
         **dataset_config['splits'][namespace.split],
     }
+    if 'max_text_features' in dataset_config:
+        split_config.setdefault('max_text_features', dataset_config['max_text_features'])
     if getattr(namespace, 'seed', None) is not None:
         split_config['seed'] = int(namespace.seed)
     return dataset_config, split_config
@@ -49,7 +51,7 @@ def prepare_windows(namespace):
     dataset_config, split_config = load_dataset_config(namespace)
     dataset = load_dataset(namespace.dataset, namespace.dataset_path, dataset_config)
     print(f"dataset {namespace.dataset}: users {dataset['n_users']}, items {dataset['n_items']}, "
-          f"interactions {len(dataset['events'])}, features {dataset['features'].shape[1]}")
+          f"interactions {len(dataset['events'])}, raw categorical features {dataset['features'].shape[1]}")
     return dataset_config, dataset, make_windows(namespace.split, dataset, split_config)
 
 
@@ -210,7 +212,8 @@ def main(namespace):
             stream.write(json.dumps(row, ensure_ascii=False) + '\n')
     with open(os.path.join(dir_to_save, 'config.yaml'), 'w', encoding='utf-8') as stream:
         yaml.safe_dump(
-            {**vars(namespace), 'dataset_config': dataset_config, 'time_split_config': time_split_config},
+            {**vars(namespace), 'dataset_config': dataset_config, 'time_split_config': time_split_config,
+             'feature_encoding': 'tfidf_numeric_categorical'},
             stream, sort_keys=False, allow_unicode=True,
         )
     print(f'selection cache: {selection_cache.hits} hits, {selection_cache.misses} misses')

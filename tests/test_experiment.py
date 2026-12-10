@@ -3,13 +3,14 @@ from pathlib import Path
 import pytest
 
 from scripts.coldstart import main, parse_args
+from source.data_prep.data_loader import prepared_path
 
 DATA_PATH = Path(__file__).resolve().parents[1] / 'data'
 DATASETS = ['amazon_video_games', 'amazon_beauty', 'amazon_beauty_2014', 'amazon_video_games_2018', 'ebnerd', 'mind', 'goodreads_crime', 'hm', 'kion', 'steam', 'beeradvocate']
 
 
 def run_experiment(tmp_path, dataset, *args):
-    if not (DATA_PATH / dataset / 'interactions.parquet').is_file():
+    if not (prepared_path(DATA_PATH, dataset) / 'interactions.parquet').is_file():
         pytest.skip(f'{dataset} is not prepared')
     results = main(parse_args([
         '--result_path', str(tmp_path), '--dataset_path', str(DATA_PATH), '--dataset', dataset,

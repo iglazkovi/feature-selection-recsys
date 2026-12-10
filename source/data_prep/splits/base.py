@@ -1,6 +1,8 @@
 import numpy as np
 from scipy.sparse import csr_matrix
 
+from source.data_prep.splits.content import stage_features
+
 
 def warm_mask(events, n_users, min_user_interactions):
     return np.bincount(events['user'].to_numpy(), minlength=n_users) >= min_user_interactions
@@ -15,7 +17,7 @@ def popularity_groups(train_events, eval_users):
     return dict(zip(('niche', 'median', 'popular'), np.array_split(ordered, 3)))
 
 
-def build_stage(dataset, train_items, train_events, eval_events, warm_users, min_feature_count):
+def build_stage(dataset, train_items, train_events, eval_events, warm_users, config):
     n_users = dataset['n_users']
     train_items = np.sort(np.asarray(train_items))
     columns_of_items = np.searchsorted(train_items, train_events['item'].to_numpy())
@@ -23,9 +25,6 @@ def build_stage(dataset, train_items, train_events, eval_events, warm_users, min
         (np.ones(len(train_events)), (train_events['user'].to_numpy(), columns_of_items)),
         shape=(n_users, len(train_items)),
     )
-    item_features = dataset['features'][train_items]
-    columns = np.flatnonzero(np.asarray((item_features != 0).sum(axis=0)).ravel() >= min_feature_count)
-
     test_users = eval_events['user'].unique()
     train_users = train_events['user'].unique()
     new_users = np.setdiff1d(test_users, train_users).size
@@ -39,16 +38,17 @@ def build_stage(dataset, train_items, train_events, eval_events, warm_users, min
         .sort_values(['item', 'timestamp', 'user'])
         .reset_index(drop=True)
     )
+    features, cold_features, names, n_categorical = stage_features(dataset, train_items, eval_items, config)
     return {
         'new_user_fraction': new_users / total_users if total_users else np.nan,
         'new_item_fraction': new_items / total_items if total_items else np.nan,
         'train': train,
-        'features': item_features[:, columns],
-        'cold_item_features': dataset['features'][eval_items][:, columns],
+        'features': features,
+        'cold_item_features': cold_features,
         'eval_events': eval_events[['item', 'user', 'timestamp']],
         'warm_users': warm_users,
         'user_groups': popularity_groups(train_events, eval_events['user'].unique()),
-        'feature_names': dataset['vocab'][columns],
+        'feature_names': names,
         'train_items': train_items,
         'eval_items': eval_items,
         'data_description': {
@@ -56,7 +56,8 @@ def build_stage(dataset, train_items, train_events, eval_events, warm_users, min
             'items': 'item',
             'n_users': n_users,
             'n_items': len(train_items),
-            'n_features': len(columns),
+            'n_features': len(names),
+            'n_categorical_features': n_categorical,
         },
     }
 

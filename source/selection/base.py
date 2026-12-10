@@ -1,5 +1,4 @@
 import numpy as np
-from scipy.sparse import diags
 
 
 class BaseFeatureSelector:
@@ -42,8 +41,10 @@ class FrequentSelector(BaseFeatureSelector):
 
 
 class PopularSelector(BaseFeatureSelector):
+    diagnostics_version = 1
+
     def select_features(self, interactions, features, data_description):
-        popularity = interactions.sum(axis=0).A.squeeze()
-        importances = (diags(popularity) @ features).sum(axis=0).A.squeeze()
+        popularity = np.asarray(interactions.sum(axis=0)).ravel()
+        importances = np.asarray((features != 0).T @ popularity).ravel()
         ranking = np.argsort(-importances, kind='stable')
         return ranking[:self.budget(features.shape[1])]

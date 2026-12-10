@@ -1,5 +1,5 @@
 import numpy as np
-from scipy.sparse import diags
+from scipy.sparse import diags, hstack
 
 def transform_features(type, interactions, features, data_description, deg=None):
     if 'tfidf_collab' in type:
@@ -46,15 +46,11 @@ def tfidf_collab(features, interactions, data_description, deg):
         pd.DataFrame: The original features DataFrame before the transformation.
     """
 
-    features_copy = features.copy()
-
-    popularity = np.array(interactions.sum(axis=0)).squeeze()
-    features_copy = diags(popularity) @ features_copy
-
-    idf_scores = np.array(features_copy.sum(axis=0)).squeeze()
-    idf = np.log(features_copy.shape[0] / (1.0 + idf_scores)) + 1.0
-    
-    return features_copy @ diags(idf)
+    n_categorical = data_description.get('n_categorical_features', features.shape[1])
+    popularity = np.asarray(interactions.sum(axis=0)).ravel()
+    weighted = diags(popularity) @ features[:, :n_categorical]
+    transformed = tfidf(weighted, interactions, {}, deg)
+    return hstack([transformed, features[:, n_categorical:]], format='csr')
 
 def tfidf(features, interactions, data_description, deg):
     """
@@ -72,12 +68,11 @@ def tfidf(features, interactions, data_description, deg):
         pd.DataFrame: The original features DataFrame before the transformation.
     """
 
-    features_copy = features.copy()
-
-    idf_scores = features_copy.sum(axis=0).A.squeeze()
-    idf = np.log(features_copy.shape[0] / (1.0 + idf_scores)) + 1.0
-    
-    return features_copy @ diags(idf)
+    n_categorical = data_description.get('n_categorical_features', features.shape[1])
+    idf_scores = np.asarray(features[:, :n_categorical].sum(axis=0)).ravel()
+    idf = np.ones(features.shape[1])
+    idf[:n_categorical] = np.log(features.shape[0] / (1.0 + idf_scores)) + 1.0
+    return features @ diags(idf)
 
 def popularity_normalization(features, interactions, data_description, deg):
     """

@@ -1,4 +1,6 @@
 import os
+import re
+from html import unescape
 
 import numpy as np
 import pandas as pd
@@ -58,7 +60,7 @@ def normalize(raw, config=None):
     position = pd.Index(raw['items']).get_indexer(index['items'])
     padded = vstack([features, csr_matrix((1, features.shape[1]))]).tocsr()
     features = padded[np.where(position >= 0, position, features.shape[0])]
-    return {
+    dataset = {
         'events': events.sort_values(['timestamp', 'item', 'user']).reset_index(drop=True),
         'features': features,
         'vocab': np.asarray(raw['vocab'], dtype=object),
@@ -68,6 +70,9 @@ def normalize(raw, config=None):
         'n_items': len(index['items']),
         'has_time': has_time,
     }
+    if 'content' in raw:
+        dataset['content'] = raw['content'].set_index('item').reindex(index['items']).reset_index(drop=True)
+    return dataset
 
 
 def to_seconds(values):
@@ -78,13 +83,13 @@ def split_tokens(values, sep):
     return values.fillna('').astype(str).str.split(sep).map(lambda tokens: [token.strip() for token in tokens if token.strip()])
 
 
-def bucketize(values, edges):
-    values = pd.to_numeric(values, errors='coerce')
-    labels = [f'{left}-{right}' for left, right in zip(edges[:-1], edges[1:])]
-    return pd.cut(values, bins=edges, labels=labels, right=False).astype(object).where(lambda x: x.notna(), None)
+def combine_text(*fields):
+    parts = (value for field in fields for value in (field if isinstance(field, (list, tuple)) else (field,)))
+    text = ' '.join(value for value in parts if isinstance(value, str))
+    return ' '.join(re.sub(r'<[^<>]*>', ' ', unescape(text)).split())
 
 
-def build_features(items, columns, min_count=2):
+def build_features(items, columns):
     rows, tokens = [], []
     positions = np.arange(len(items))
     for name, values in columns.items():
@@ -97,24 +102,29 @@ def build_features(items, columns, min_count=2):
     matrix = csr_matrix((np.ones(len(rows)), (rows, codes)), shape=(len(items), len(vocab)))
     matrix.sum_duplicates()
     matrix.data[:] = 1.0
-    keep = np.asarray(matrix.getnnz(axis=0)) >= min_count
-    return matrix[:, keep].tocsr(), np.asarray(vocab, dtype=object)[keep]
+    return matrix, np.asarray(vocab, dtype=object)
 
 
-def save_prepared(path, raw):
+def save_prepared(path, interactions, items, categories, *, text, numeric=None):
     os.makedirs(path, exist_ok=True)
-    columns = [column for column in ['user', 'item', 'timestamp', 'liked'] if column in raw['interactions'].columns]
-    interactions = raw['interactions'][columns].astype({'user': str, 'item': str})
+    columns = [column for column in ['user', 'item', 'timestamp', 'liked'] if column in interactions]
+    interactions = interactions[columns].astype({'user': str, 'item': str})
+    features, vocab = build_features(items, categories)
+    content = pd.DataFrame({'item': np.asarray(items).astype(str), 'text': list(text)})
+    for name, values in (numeric or {}).items():
+        content[f'num={name}'] = pd.to_numeric(np.asarray(values), errors='coerce')
     interactions.to_parquet(os.path.join(path, 'interactions.parquet'), index=False)
-    save_npz(os.path.join(path, 'features.npz'), csr_matrix(raw['features']))
-    pd.DataFrame({'item': np.asarray(raw['items']).astype(str)}).to_parquet(os.path.join(path, 'items.parquet'), index=False)
-    pd.DataFrame({'feature': np.asarray(raw['vocab']).astype(str)}).to_parquet(os.path.join(path, 'vocab.parquet'), index=False)
+    save_npz(os.path.join(path, 'features.npz'), features)
+    content.to_parquet(os.path.join(path, 'items.parquet'), index=False)
+    pd.DataFrame({'feature': vocab.astype(str)}).to_parquet(os.path.join(path, 'vocab.parquet'), index=False)
 
 
 def load_prepared(path):
+    content = pd.read_parquet(os.path.join(path, 'items.parquet'))
     return {
         'interactions': pd.read_parquet(os.path.join(path, 'interactions.parquet')),
         'features': load_npz(os.path.join(path, 'features.npz')),
-        'items': pd.read_parquet(os.path.join(path, 'items.parquet'))['item'].to_numpy(),
+        'items': content['item'].to_numpy(),
+        'content': content,
         'vocab': pd.read_parquet(os.path.join(path, 'vocab.parquet'))['feature'].to_numpy(),
     }

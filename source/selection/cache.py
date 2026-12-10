@@ -55,7 +55,8 @@ def cache_digest(key_payload):
 
 def stage_fingerprint(stage):
     if 'fingerprint' not in stage:
-        stage['fingerprint'] = cache_digest([matrix_hash(stage['train']), matrix_hash(stage['features'])])
+        stage['fingerprint'] = cache_digest([matrix_hash(stage['train']), matrix_hash(stage['features']),
+                                             stage.get('data_description', {}).get('n_categorical_features')])
     return stage['fingerprint']
 
 

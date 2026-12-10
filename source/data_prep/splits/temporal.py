@@ -25,7 +25,7 @@ def temporal_stage(dataset, first_seen, delta, items_end, train_end, eval_start,
     eval_events = events[events['item'].isin(eval_items)]
     eval_events = eval_events[eval_events['timestamp'] < eval_events['item'].map(first_seen) + delta]
     warm_users = warm_mask(history, dataset['n_users'], config.get('min_user_interactions', 1))
-    return build_stage(dataset, train_items, train_events, eval_events, warm_users, config.get('min_feature_count', 1))
+    return build_stage(dataset, train_items, train_events, eval_events, warm_users, config)
 
 
 def make_windows(dataset, config):

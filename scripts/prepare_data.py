@@ -3,9 +3,11 @@ import http.client
 import os
 import shutil
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 try:
     import libcontext
@@ -13,7 +15,7 @@ except ModuleNotFoundError:
     from scripts import libcontext
 
 from coldstart import PROJECT_ROOT, load_yaml
-from source.data_prep.data_loader import LOADERS, get_loader
+from source.data_prep.data_loader import LOADERS, get_loader, prepared_path
 
 
 MAX_ATTEMPTS = 5
@@ -69,38 +71,65 @@ def download(urls, raw_dir):
         os.replace(path + '.part', path)
 
 
-def prepare_dataset(dataset, dataset_path, config_path):
+def missing_raw_files(loader, raw_dir):
+    required = (*loader.URLS, *getattr(loader, 'REQUIRED', []))
+    return [name for name in required if not (raw_dir / name).is_file()]
+
+
+def prepare_dataset(dataset, dataset_path, config_path, local_only=False):
     loader = get_loader(dataset)
     dataset_config = load_yaml(os.path.join(config_path, 'datasets', f'{dataset}.yml'), default={})
-    out_dir = os.path.join(dataset_path, dataset)
-    raw_dir = os.path.join(out_dir, 'raw')
-    os.makedirs(raw_dir, exist_ok=True)
-    download(loader.URLS, raw_dir)
-    missing = [name for name in getattr(loader, 'REQUIRED', []) if not os.path.isfile(os.path.join(raw_dir, name))]
+    out_dir = prepared_path(dataset_path, dataset)
+    raw_dir = out_dir.parent / 'raw'
+    if not local_only:
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        download(loader.URLS, raw_dir)
+    missing = missing_raw_files(loader, raw_dir)
     if missing:
-        sys.exit(loader.MANUAL.format(raw_dir=raw_dir))
-    loader.prepare(raw_dir, out_dir, dataset_config.get('prepare') or {})
+        message = getattr(loader, 'MANUAL', 'Missing files in {raw_dir}: ' + ', '.join(missing))
+        sys.exit(message.format(raw_dir=raw_dir))
+    with tempfile.TemporaryDirectory(prefix='.prepare-', dir=out_dir.parent) as directory:
+        staged = Path(directory) / 'new'
+        previous = Path(directory) / 'previous'
+        loader.prepare(raw_dir, staged, dataset_config.get('prepare') or {})
+        if out_dir.exists():
+            out_dir.rename(previous)
+        try:
+            staged.rename(out_dir)
+        except OSError:
+            if previous.exists():
+                previous.rename(out_dir)
+            raise
     print(f'prepared {out_dir}')
 
 
-def prepare_all(dataset_path, config_path):
+def prepare_all(dataset_path, config_path, local_only=False):
     failed = []
+    prepared = 0
     for dataset in LOADERS:
-        if not get_loader(dataset).URLS:
-            print(f'{dataset}: skipped, requires a manual download')
+        loader = get_loader(dataset)
+        raw_dir = prepared_path(dataset_path, dataset).parent / 'raw'
+        missing = missing_raw_files(loader, raw_dir)
+        if missing and (local_only or not loader.URLS):
+            print(f'{dataset}: skipped, missing {", ".join(missing)}')
             continue
         try:
-            prepare_dataset(dataset, dataset_path, config_path)
-        except SystemExit as error:
+            prepare_dataset(dataset, dataset_path, config_path, local_only)
+        except (SystemExit, OSError, ValueError) as error:
             print(error)
             failed.append(dataset)
+        else:
+            prepared += 1
     if failed:
         sys.exit(f'Failed datasets: {", ".join(failed)}. Run the command again to resume.')
+    if not prepared:
+        sys.exit(f'No datasets were prepared. Check the raw files under {dataset_path}.')
 
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description='Download and prepare a dataset.')
-    parser.add_argument('dataset', type=str, choices=[*sorted(LOADERS), 'all'], help='dataset name, or all for every dataset with automatic download')
+    parser.add_argument('dataset', type=str, choices=[*sorted(LOADERS), 'all'])
+    parser.add_argument('--local-only', action='store_true', help='prepare from existing raw files without downloads')
     parser.add_argument('--dataset_path', type=str, default='data')
     parser.add_argument('--config_path', type=str, default=os.path.join(PROJECT_ROOT, 'scripts', 'configs'))
     return parser.parse_args(argv)
@@ -109,6 +138,6 @@ def parse_args(argv=None):
 if __name__ == '__main__':
     args = parse_args()
     if args.dataset == 'all':
-        prepare_all(args.dataset_path, args.config_path)
+        prepare_all(args.dataset_path, args.config_path, args.local_only)
     else:
-        prepare_dataset(args.dataset, args.dataset_path, args.config_path)
+        prepare_dataset(args.dataset, args.dataset_path, args.config_path, args.local_only)

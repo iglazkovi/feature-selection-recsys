@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from source.data_prep.dataprep import build_features, load_prepared, save_prepared
+from source.data_prep.dataprep import combine_text, load_prepared, save_prepared
 
 
 BASE_URL = 'https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023'
@@ -15,6 +15,10 @@ def urls(category, core, ratings_file=None):
         (ratings_file or f'{category}.csv.gz'): f'{BASE_URL}/benchmark/{core}/rating_only/{category}.csv.gz',
         f'meta_{category}.jsonl.gz': f'{BASE_URL}/raw/meta_categories/meta_{category}.jsonl.gz',
     }
+
+
+def catalog_price(value):
+    return value.strip().removeprefix('$').replace(',', '') if isinstance(value, str) else value
 
 
 def prepare_category(raw_dir, out_dir, params, category, ratings_file=None, release='2023'):
@@ -32,20 +36,21 @@ def prepare_category(raw_dir, out_dir, params, category, ratings_file=None, rele
             item = row['parent_asin']
             if item in known_items:
                 brand = (row.get('details') or {}).get('Brand')
-                records.append((item, row.get('store'), brand, row.get('categories') or []))
-    meta = pd.DataFrame(records, columns=['item', 'store', 'brand', 'category']).drop_duplicates('item')
-    features, vocab = build_features(meta['item'], {key: meta[key] for key in ['store', 'brand', 'category']},
-                                     min_count=params.get('min_count', 2))
-    save_prepared(out_dir, {'interactions': interactions, 'features': features,
-                            'items': meta['item'].to_numpy(), 'vocab': vocab})
+                text = combine_text(row.get('title'), row.get('description'), row.get('features'))
+                records.append((item, row.get('store'), brand, row.get('categories') or [], text,
+                                catalog_price(row.get('price'))))
+    meta = pd.DataFrame(records, columns=['item', 'store', 'brand', 'category', 'text', 'price']).drop_duplicates('item')
+    save_prepared(out_dir, interactions, meta['item'], {key: meta[key] for key in ['store', 'brand', 'category']},
+                  text=meta['text'], numeric={'price': meta['price']})
     (Path(out_dir) / 'release.txt').write_text(release + '\n', encoding='utf-8')
 
 
 def load(config):
     path = Path(config['path'])
     release = path / 'release.txt'
-    expected = '2023-5core' if path.name == 'amazon_beauty' else '2023'
+    dataset = config['name']
+    expected = '2023-5core' if dataset == 'amazon_beauty' else '2023'
     if not release.is_file() or release.read_text(encoding='utf-8').strip() != expected:
-        raise ValueError(f'Amazon Reviews 2023 data required. Run python scripts/prepare_data.py {path.name} '
-                         f'--dataset_path "{path.parent}".')
+        raise ValueError(f'Amazon Reviews 2023 data required. Run python scripts/prepare_data.py {dataset} '
+                         f'--dataset_path "{path.parent.parent}".')
     return load_prepared(path)

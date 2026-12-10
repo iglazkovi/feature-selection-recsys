@@ -145,7 +145,7 @@ def selected_matrix_statistics(
     item_degree = np.asarray(train_interactions.getnnz(axis=0), dtype=float)
     if item_degree.shape != (warm.shape[0],):
         raise ValueError("Interaction items and warm feature rows are misaligned")
-    weighted_support = np.asarray(warm.T @ item_degree).ravel()
+    weighted_support = np.asarray((warm != 0).T @ item_degree).ravel()
     warm_counts = np.asarray(warm.getnnz(axis=1)).ravel()
     cold_counts = np.asarray(cold.getnnz(axis=1)).ravel()
 

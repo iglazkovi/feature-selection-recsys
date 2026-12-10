@@ -1,7 +1,9 @@
-import os
 from importlib import import_module
+from pathlib import Path
 
 from source.data_prep.dataprep import normalize
+
+PREPARED_DIR = 'prepared'
 
 LOADERS = {
     'amazon_video_games_2018': 'source.data_prep.datasets.amazon_video_games_2018',
@@ -24,9 +26,20 @@ def get_loader(dataset_name):
     return import_module(LOADERS[dataset_name])
 
 
+def prepared_path(data_path, dataset_name):
+    return Path(data_path) / dataset_name / PREPARED_DIR
+
+
 def load_dataset(dataset_name, data_path, config=None):
-    config = {**(config or {}), 'path': os.path.join(data_path, dataset_name)}
-    raw = get_loader(dataset_name).load(config)
+    loader = get_loader(dataset_name)
+    path = prepared_path(data_path, dataset_name)
+    prepare_command = f'python scripts/prepare_data.py {dataset_name} --local-only --dataset_path "{data_path}"'
+    if not (path / 'items.parquet').is_file():
+        raise FileNotFoundError(f'Mixed features have not been prepared for {dataset_name}. Run {prepare_command}.')
+    config = {**(config or {}), 'path': path, 'name': dataset_name}
+    raw = loader.load(config)
+    if 'text' not in raw['content']:
+        raise ValueError(f'Old feature format for {dataset_name}. Run {prepare_command}.')
     if dataset_name in {'amazon_video_games', 'amazon_beauty_2014', 'amazon_video_games_2018', 'amazon_beauty', 'beeradvocate', 'goodreads_crime', 'steam'} and 'liked' not in raw['interactions']:
         raise ValueError(f'Prepared data lacks feedback labels. Run python scripts/prepare_data.py {dataset_name} --dataset_path "{data_path}".')
     return normalize(raw, config)

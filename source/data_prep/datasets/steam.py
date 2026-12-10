@@ -7,7 +7,7 @@ from array import array
 import numpy as np
 import pandas as pd
 
-from source.data_prep.dataprep import bucketize, build_features, load_prepared, save_prepared, split_tokens, to_seconds
+from source.data_prep.dataprep import combine_text, load_prepared, save_prepared, split_tokens, to_seconds
 
 BASE_URL = 'https://mcauleylab.ucsd.edu/public_datasets/data/steam'
 URLS = {name: f'{BASE_URL}/{name}' for name in ['steam_reviews.json.gz', 'steam_games.json.gz']}
@@ -50,6 +50,7 @@ def read_games(path, include_tags):
                 continue
             rows.append({
                 'item': int(row['id']),
+                'text': combine_text(row.get('title') or row.get('app_name')),
                 'genre': row.get('genres', []),
                 'spec': row.get('specs', []),
                 'tag': row.get('tags', []) if include_tags else [],
@@ -64,16 +65,16 @@ def read_games(path, include_tags):
 def prepare(raw_dir, out_dir, params):
     interactions = read_reviews(os.path.join(raw_dir, 'steam_reviews.json.gz'))
     games = read_games(os.path.join(raw_dir, 'steam_games.json.gz'), params.get('include_tags', False))
-    features, vocab = build_features(games['item'], {
+    categories = {
         'genre': games['genre'],
         'spec': games['spec'],
         'tag': games['tag'],
         'developer': split_tokens(games['developer'], ','),
         'publisher': split_tokens(games['publisher'], ','),
         'early_access': games['early_access'],
-        'price': bucketize(games['price'], [0, 0.01, 5, 10, 20, 40, 100000]),
-    }, min_count=params.get('min_count', 2))
-    save_prepared(out_dir, {'interactions': interactions, 'features': features, 'items': games['item'].to_numpy(), 'vocab': vocab})
+    }
+    save_prepared(out_dir, interactions, games['item'], categories, text=games['text'],
+                  numeric={'price': games['price']})
 
 
 def load(config):
