@@ -60,7 +60,7 @@ class HybridSVD(BaseRecommender):
         self.max_rank = min(self.max_rank, rank_limit)
         self.truncate_rank = min(self.truncate_rank, self.max_rank)
         self.truncate = sorted({rank for rank in self.truncate if rank <= self.max_rank} | {self.max_rank})
-        if self.factorization == 'linear_operator':
+        if self.factorization in ('linear_operator', 'auto'):
             self.build_with_linear_operator(interactions, features)
         else:
             S = similarity(features, self.alpha)
@@ -81,17 +81,36 @@ class HybridSVD(BaseRecommender):
             projected = (scaled_transpose @ vector).ravel()
             return scaled @ (diagonal * projected + self.alpha * (normalized @ (normalized.T @ projected)))
 
-        n_users = scaled.shape[0]
-        covariance = LinearOperator((n_users, n_users), matvec=apply_covariance, dtype=np.float64)
-        initial = np.random.default_rng(2024).standard_normal(n_users)
+        n_users, n_items = scaled.shape
+        item_space_dim = n_items + normalized.shape[1]
+        item_space = (self.factorization == 'auto' and item_space_dim < n_users
+                      and self.alpha >= 0 and np.all(diagonal >= 0))
+        if item_space:
+            root_diagonal = np.sqrt(diagonal)
+            root_alpha = np.sqrt(self.alpha)
+
+            def apply_item_covariance(vector):
+                projected = root_diagonal * vector[:n_items] + root_alpha * (normalized @ vector[n_items:])
+                projected = scaled_transpose @ (scaled @ projected)
+                return np.concatenate([root_diagonal * projected, root_alpha * (normalized.T @ projected)])
+
+            covariance = LinearOperator((item_space_dim, item_space_dim), matvec=apply_item_covariance, dtype=np.float64)
+        else:
+            covariance = LinearOperator((n_users, n_users), matvec=apply_covariance, dtype=np.float64)
+        initial = np.random.default_rng(2024).standard_normal(covariance.shape[0])
         eigenvalues, vectors = eigsh(covariance, k=self.max_rank, which='LA', v0=initial)
         threshold = np.finfo(float).eps * max(scaled.shape) * eigenvalues.max()
         order = np.argsort(eigenvalues)[::-1]
         positive = order[eigenvalues[order] > max(threshold, 0)]
-        singular_values = np.sqrt(eigenvalues[positive])
-        user_vectors = vectors[:, positive]
-        self.RSV = user_vectors * singular_values
-        self.original_item_factor = (scaled_transpose @ user_vectors) / singular_values
+        vectors = vectors[:, positive]
+        if item_space:
+            projected = root_diagonal[:, None] * vectors[:n_items] + root_alpha * (normalized @ vectors[n_items:])
+            self.RSV = scaled @ projected
+            self.original_item_factor = (scaled_transpose @ self.RSV) / eigenvalues[positive]
+        else:
+            singular_values = np.sqrt(eigenvalues[positive])
+            self.RSV = vectors * singular_values
+            self.original_item_factor = (scaled_transpose @ vectors) / singular_values
         item_factors = self.original_item_factor
         transformed = diagonal[:, None] * item_factors + self.alpha * (normalized @ (normalized.T @ item_factors))
         self.W = transformed.T @ features

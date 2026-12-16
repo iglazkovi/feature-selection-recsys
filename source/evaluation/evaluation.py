@@ -27,7 +27,25 @@ def resolve_chunk_size(chunk_size, n_items, n_users):
     return max(int(chunk_size), 1) if n_items else 1
 
 
-def score_items(model, features, holdout, warm_users, data_description, topn, chunk_size=None, predict=None):
+def rank_candidate_scores(scores, candidate_users, n_users, topn, mask_excluded):
+    if topn == 0:
+        return np.empty((len(scores), 0), dtype=np.intp)
+    local = topn_recommendations(scores, topn + 1)
+    values = np.take_along_axis(scores, local, axis=1)
+    predicted = candidate_users[local[:, :topn]]
+    ties = (values[:, :-1] == values[:, 1:]).any(axis=1)
+    for row in np.flatnonzero(ties | np.isneginf(values[:, topn - 1])):
+        full = np.full((1, n_users), -np.inf)
+        full[0, candidate_users] = scores[row]
+        ranked = topn_recommendations(full, topn)[0]
+        if mask_excluded:
+            ranked[np.isneginf(full[0, ranked])] = -1
+        predicted[row] = ranked
+    return predicted
+
+
+def score_items(model, features, holdout, warm_users, data_description, topn, chunk_size=None, predict=None,
+                candidate_users=None):
     num_items = features.shape[0]
     if len(holdout) != num_items:
         raise ValueError(f'Holdout length {len(holdout)} does not match feature rows {num_items}.')
@@ -39,6 +57,9 @@ def score_items(model, features, holdout, warm_users, data_description, topn, ch
     chunk_size = resolve_chunk_size(chunk_size, num_items, data_description['n_users'])
     per_item = {metric: np.zeros(num_items) for metric in METRICS}
     predicted = np.empty((num_items, topn), dtype=np.intp)
+    if candidate_users is not None:
+        user_positions = np.full(len(warm_users), -1, dtype=np.intp)
+        user_positions[candidate_users] = np.arange(len(candidate_users))
 
     for start in range(0, num_items, chunk_size):
         stop = min(start + chunk_size, num_items)
@@ -48,15 +69,22 @@ def score_items(model, features, holdout, warm_users, data_description, topn, ch
         else:
             batch_scores = predict(start, stop)
         scores = np.array(batch_scores, dtype=np.float64)
-        scores[:, ~warm_users] = -np.inf
-        for pos, excluded in enumerate(excluded_users.iloc[start:stop]):
-            scores[pos, excluded] = -np.inf
-        predicted_users = topn_recommendations(scores, topn=topn)
-        assert predicted_users.shape[0] == stop - start
-        if has_candidate_exclusions:
-            # A short candidate list can leave masked entries at the end of the top-k array.
-            ranked_scores = np.take_along_axis(scores, predicted_users, axis=1)
-            predicted_users[np.isneginf(ranked_scores)] = -1
+        if candidate_users is None:
+            scores[:, ~warm_users] = -np.inf
+            for pos, excluded in enumerate(excluded_users.iloc[start:stop]):
+                scores[pos, excluded] = -np.inf
+            predicted_users = topn_recommendations(scores, topn=topn)
+            assert predicted_users.shape[0] == stop - start
+            if has_candidate_exclusions:
+                # A short candidate list can leave masked entries at the end of the top-k array.
+                ranked_scores = np.take_along_axis(scores, predicted_users, axis=1)
+                predicted_users[np.isneginf(ranked_scores)] = -1
+        else:
+            for pos, excluded in enumerate(excluded_users.iloc[start:stop]):
+                positions = user_positions[excluded]
+                scores[pos, positions[positions >= 0]] = -np.inf
+            predicted_users = rank_candidate_scores(scores, candidate_users, len(warm_users), topn,
+                                                    has_candidate_exclusions)
         predicted[start:stop] = predicted_users
 
         for pos, holdout_users in enumerate(holdout['target'].iloc[start:stop]):
@@ -111,10 +139,11 @@ def summarize(per_item, predicted, holdout, mask, n_warm, topn):
 
 
 def evaluate_coldstart(model, features, holdout, warm_users, data_description, topn, chunk_size=None,
-                       strata=None, user_groups=None, predict=None):
+                       strata=None, user_groups=None, predict=None, candidate_users=None):
     holdout = holdout.reset_index(drop=True)
     strata = strata or {'overall': np.ones(features.shape[0], dtype=bool)}
-    per_item, predicted, topn = score_items(model, features, holdout, warm_users, data_description, topn, chunk_size, predict)
+    per_item, predicted, topn = score_items(model, features, holdout, warm_users, data_description, topn, chunk_size,
+                                            predict, candidate_users)
     n_warm = int(warm_users.sum())
     rows = [{'scope': scope, **summarize(per_item, predicted, holdout, mask, n_warm, topn)} for scope, mask in strata.items()]
     if user_groups is not None:
@@ -136,6 +165,10 @@ def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_spli
         empty_items = np.zeros(cold_item_features.shape[0], dtype=bool)
     rows = []
     prepare_history = getattr(model, 'prepare_item_history', None) if use_item_history else None
+    prepare_candidate_scoring = getattr(model, 'prepare_candidate_scoring', None)
+    candidates = np.flatnonzero(warm_users) if prepare_candidate_scoring else None
+    prepare_candidates = (prepare_candidate_scoring(candidates)
+                          if candidates is not None and 0 < len(candidates) < len(warm_users) else None)
     for step in steps:
         holdout = time_split.build(eval_events, step)
         if holdout.empty:
@@ -143,7 +176,10 @@ def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_spli
         items = holdout['item'].to_numpy()
         features = cold_item_features[items]
         predict = None
-        if step > 0 and prepare_history is not None:
+        if prepare_candidates is not None:
+            known_users = holdout['known'].tolist() if step > 0 and use_item_history else None
+            predict = prepare_candidates(features, known_users)
+        elif step > 0 and prepare_history is not None:
             predict = prepare_history(features, data_description, holdout['known'].tolist())
         for metrics in evaluate_coldstart(
             model,
@@ -154,6 +190,7 @@ def evaluate_steps(model, cold_item_features, eval_events, warm_users, time_spli
             topn,
             chunk_size=chunk_size,
             strata=build_strata(empty_items[items]), user_groups=user_groups, predict=predict,
+            candidate_users=candidates if prepare_candidates is not None else None,
         ):
             rows.append({'step': step, **metrics})
     return pd.DataFrame(rows)

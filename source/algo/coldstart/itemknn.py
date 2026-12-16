@@ -22,18 +22,37 @@ class ItemKNN(BaseRecommender):
         self.interactions = interactions.copy()
 
     def predict(self, features, data_description):
+        return self._predict(features, self.interactions)
+
+    def _predict(self, features, interactions):
         similarity = truncate_similarity(
             cosine_similarity(self.features, features, dense_output=False).T,
             n_neighbors=self.n_neighbors
         ).T
-        return (self.interactions @ similarity).T.toarray()
+        return (interactions @ similarity).T.toarray()
 
     def prepare_item_history(self, features, data_description, known_users):
+        return self._prepare_item_history(features, known_users, self.interactions)
+
+    def prepare_candidate_scoring(self, candidates):
+        if not self.config.get('compact_scoring'):
+            return None
+        interactions = self.interactions[candidates]
+
+        def prepare(features, known_users):
+            if known_users is None:
+                return lambda start, stop: self._predict(features[start:stop], interactions)
+            return self._prepare_item_history(features, known_users, interactions)
+
+        return prepare
+
+    def _prepare_item_history(self, features, known_users, interactions):
         weight = self.history_weight
         if weight == 0:
-            return lambda start, stop: self.predict(features[start:stop], data_description)
+            return lambda start, stop: self._predict(features[start:stop], interactions)
 
         train_items = self.interactions.T.tocsr()
+        scoring_items = train_items if interactions is self.interactions else interactions.T.tocsr()
         normalized_train = normalize(train_items).T
         history = normalize(item_history_matrix(known_users, train_items.shape[1]))
         train_content = normalize(self.features).T if weight < 1 else None
@@ -45,7 +64,7 @@ class ItemKNN(BaseRecommender):
                 content_similarity = item_content[start:stop] @ train_content
                 similarity = (1 - weight) * content_similarity + weight * similarity
             similarity = truncate_similarity(similarity, n_neighbors=self.n_neighbors)
-            return (similarity @ train_items).toarray()
+            return (similarity @ scoring_items).toarray()
 
         return predict
 

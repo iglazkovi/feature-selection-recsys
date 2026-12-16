@@ -3,6 +3,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+fast_models=false
+if [[ "${1:-}" == --fast-models ]]; then
+  fast_models=true
+  shift
+fi
+
 dataset="${1:-beeradvocate}"
 experiment="${2:-itemknn_hybridsvd_fixed_holdout_${dataset}_v1}"
 trials="${3:-9}"
@@ -33,6 +39,9 @@ if [[ ! "$trials" =~ ^[1-9][0-9]*$ || ! "$holdout_size" =~ ^[1-9][0-9]*$ ]]; the
 fi
 
 history_options=(--use_item_history)
+if [[ "$fast_models" == true ]]; then
+  history_options+=(--fast_models)
+fi
 has_positive_step=false
 for step in "${steps[@]}"; do
   if [[ ! "$step" =~ ^(0|[1-9][0-9]*)$ ]]; then

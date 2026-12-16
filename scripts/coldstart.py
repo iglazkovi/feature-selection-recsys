@@ -111,6 +111,11 @@ def main(namespace):
         model_name: load_yaml(os.path.join(config_path, 'models', f'{model_name}.yml'), default={})
         for model_name in namespace.models
     }
+    if getattr(namespace, 'fast_models', False):
+        if 'itemknn' in model_param_grid:
+            model_param_grid['itemknn']['compact_scoring'] = [True]
+        if 'hybridsvd' in model_param_grid:
+            model_param_grid['hybridsvd']['factorization'] = ['auto']
     fixed_weight = getattr(namespace, 'itemknn_history_weight', None)
     weight_grid = getattr(namespace, 'itemknn_history_weights', None)
     if fixed_weight is not None and weight_grid is not None:
@@ -242,6 +247,8 @@ def parse_args(argv=None):
                         help='k values whose validation scores are averaged for hyperparameter selection (default: 0)')
     parser.add_argument('--use_item_history', action='store_true', default=None,
                         help='Use known item interactions in ItemKNN and HybridSVD predictions at k > 0')
+    parser.add_argument('--fast_models', action='store_true', default=None,
+                        help='Use compact ItemKNN scoring and the smaller HybridSVD spectral problem')
     parser.add_argument('--itemknn_history_weight', type=float,
                         help='Enable ItemKNN item history with this weight between 0 and 1; features get the remaining weight')
     parser.add_argument('--itemknn_history_weights', nargs='+', type=float,
